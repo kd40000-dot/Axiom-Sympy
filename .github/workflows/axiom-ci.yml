@@ -145,7 +145,7 @@ jobs:
         with:
           python-version: '3.10'
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
-      - name: Build unsigned optimized release and release tests
+      - name: Build unsigned release and release tests
         run: |
           python -m pip wheel --no-deps --wheel-dir app/build/mathics-wheelhouse stopit==1.1.2
           ./gradlew :app:assembleRelease :app:assembleReleaseAndroidTest -PaxiomTestBuildType=release -PaxiomChannel="$AXIOM_CHANNEL" --stacktrace

@@ -19,8 +19,8 @@ android {
         minSdk = 24
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         targetSdk = 36
-        versionCode = 16
-        versionName = "0.1.0-alpha.16"
+        versionCode = 17
+        versionName = "0.1.0-alpha.17"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -66,9 +66,10 @@ android {
             manifestPlaceholders["axiomAppLabel"] = if (developmentChannel) "Axiom Dev Debug" else "Axiom Debug"
         }
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
-            testProguardFiles("proguard-android-test-rules.pro")
+            // Alpha releases validate the exact distributable without R8. Restore
+            // shrinking only after the release instrumentation boundary is fixed.
+            isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -103,8 +104,6 @@ chaquopy {
 
 dependencies {
     implementation(libs.androidx.core.ktx)
-    // Shared by the app and AndroidJUnitRunner; keep its public entry points in release.
-    implementation("androidx.tracing:tracing:1.2.0")
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
@@ -137,8 +136,6 @@ dependencies {
     implementation(libs.json)
     testImplementation("io.mockk:mockk:1.13.8")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.3")
-    // Required by AndroidX tracing when the release instrumentation APK is shrunk.
-    androidTestImplementation("com.google.errorprone:error_prone_annotations:2.36.0")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))
