@@ -890,6 +890,16 @@ fun CalculatorScreen(
                                     .heightIn(max = screenHeight * 0.8f)
                                     .navigationBarsPadding()
                             ) {
+                                if (isSymbolic) {
+                                    DropdownMenuItem(
+                                        text = { Text("Run from start (reset kernel)") },
+                                        enabled = !isLocked && runningSymbolic == null,
+                                        onClick = {
+                                            showMenu = false
+                                            viewModel.runSymbolicNotebook(context, fileId, forceRestart = true)
+                                        }
+                                    )
+                                }
                                 if (!isGlobalFile) {
                                     DropdownMenuItem(
                                         text = { Text(if (isSymbolic) "Use NerdCalci calculator" else "Use Mathics (symbolic)") },

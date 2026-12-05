@@ -190,6 +190,7 @@ class CalculatorViewModel(
         prefs?.getStringSet("axiom.symbolicNotebooks", emptySet())?.toSet().orEmpty()
     )
     val symbolicNotebookKeys: StateFlow<Set<String>> = _symbolicNotebookKeys.asStateFlow()
+    private val symbolicSessions = com.vishaltelangre.nerdcalci.cas.SymbolicNotebookSessions()
     private val _runningSymbolicFile = MutableStateFlow<Long?>(null)
     val runningSymbolicFile: StateFlow<Long?> = _runningSymbolicFile.asStateFlow()
     private val _symbolicNotice = MutableStateFlow<String?>(null)
@@ -212,6 +213,7 @@ class CalculatorViewModel(
             calculationMutex.withLock {
                 val file = dao.getFileById(fileId) ?: return@withLock
                 if (file.isGlobal || file.isLocked || isSymbolic(file) == enabled) return@withLock
+                symbolicSessions.discard(file.syncId)
                 storeSymbolicMode(file, enabled)
                 val lines = dao.getLinesForFileSync(fileId)
                 val updated = if (enabled) lines.map { it.copy(result = "") }
@@ -240,17 +242,25 @@ class CalculatorViewModel(
         else MathEngine.calculateFrom(allLines, changedIndex, loader,
             rationalMode = rationalMode, dateFormat = dateFormat)
 
-    fun runSymbolicNotebook(context: Context, fileId: Long) {
+    fun runSymbolicNotebook(context: Context, fileId: Long, forceRestart: Boolean = false) {
         if (!_runningSymbolicFile.compareAndSet(null, fileId)) return
         _symbolicNotice.value = null
         viewModelScope.launch(ioDispatcher) {
             try {
                 calculationMutex.withLock {
-                    if (!isSymbolic(fileId) || isFileLocked(fileId)) return@withLock
+                    val file = dao.getFileById(fileId) ?: return@withLock
+                    if (!isSymbolic(file) || file.isLocked) return@withLock
                     val lines = dao.getLinesForFileSync(fileId)
-                    val kernel = com.vishaltelangre.nerdcalci.cas.MathicsKernel(context.applicationContext)
-                    val results = com.vishaltelangre.nerdcalci.cas.SymbolicNotebookEvaluator.evaluate(lines, kernel::evaluate)
-                    dao.updateLines(fileId, results.map { it.copy(version = it.version + 1) }, updateTimestamp = false)
+                    val appContext = context.applicationContext
+                    val notebook = symbolicSessions.get(file.syncId) {
+                        val kernel = com.vishaltelangre.nerdcalci.cas.MathicsKernel(appContext)
+                        kernel::evaluate
+                    }
+                    val results = notebook.run(lines, forceRestart)
+                    val changed = results.zip(lines).mapNotNull { (result, old) ->
+                        if (result.result == old.result) null else result.copy(version = result.version + 1)
+                    }
+                    if (changed.isNotEmpty()) dao.updateLines(fileId, changed, updateTimestamp = false)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1444,6 +1454,7 @@ class CalculatorViewModel(
             calculationMutex.withLock {
                 if (isFileLocked(fileId)) return@withLock
                 saveStateForUndo(fileId)
+                dao.getFileById(fileId)?.let { symbolicSessions.discard(it.syncId) }
                 dao.clearAllLines(fileId)
             }
         }
@@ -1473,6 +1484,7 @@ class CalculatorViewModel(
         }
 
         dao.deleteFile(file)
+        symbolicSessions.discard(file.syncId)
         undoStacks.remove(fileId)
         redoStacks.remove(fileId)
         updateUndoRedoState(fileId)

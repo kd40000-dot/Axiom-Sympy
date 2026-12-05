@@ -3,7 +3,7 @@ package com.vishaltelangre.nerdcalci.cas
 import com.vishaltelangre.nerdcalci.data.local.entities.LineEntity
 import org.json.JSONObject
 
-/** A run replays the native notebook in order using one fresh kernel. */
+/** A run replays the native notebook in order using one supplied kernel. */
 object SymbolicNotebookEvaluator {
     fun evaluate(lines: List<LineEntity>, execute: (String) -> JSONObject): List<LineEntity> =
         lines.map { line ->

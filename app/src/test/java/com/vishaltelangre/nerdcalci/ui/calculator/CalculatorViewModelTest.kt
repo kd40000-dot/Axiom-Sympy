@@ -3,6 +3,8 @@ package com.vishaltelangre.nerdcalci.ui.calculator
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.cancel
 import com.vishaltelangre.nerdcalci.data.local.FakeCalculatorDao
 import com.vishaltelangre.nerdcalci.data.local.entities.FileEntity
 import com.vishaltelangre.nerdcalci.data.local.entities.LineEntity
@@ -39,6 +41,7 @@ class CalculatorViewModelTest {
 
     private lateinit var viewModel: CalculatorViewModel
     private lateinit var fakeDao: FakeCalculatorDao
+    private val additionalViewModels = mutableListOf<CalculatorViewModel>()
     private val mockContext = mockk<Context>(relaxed = true)
 
     @Before
@@ -55,6 +58,8 @@ class CalculatorViewModelTest {
 
     @After
     fun tearDown() {
+        viewModel.viewModelScope.cancel()
+        additionalViewModels.forEach { it.viewModelScope.cancel() }
         unmockkAll()
     }
 
@@ -120,7 +125,8 @@ class CalculatorViewModelTest {
         fakeDao.insertLine(LineEntity(id = 100L, fileId = 20L, expression = "1+1", sortOrder = 0))
 
         // When a new ViewModel is initialized (it calls ensureScratchpadExists in init)
-        val newViewModel = CalculatorViewModel(fakeDao)
+        val newViewModel = CalculatorViewModel(fakeDao, ioDispatcher = mainDispatcherRule.testDispatcher)
+        additionalViewModels.add(newViewModel)
 
         // Wait for coroutines in init to finish
         testScheduler.advanceUntilIdle()
@@ -205,7 +211,8 @@ class CalculatorViewModelTest {
         every { mockPrefs.getLong(SyncManager.PREF_LAST_SYNC_AT, 0L) } returns expectedTimestamp
 
         // When: ViewModel is created with these prefs
-        val testViewModel = CalculatorViewModel(fakeDao, mockPrefs)
+        val testViewModel = CalculatorViewModel(fakeDao, mockPrefs, mainDispatcherRule.testDispatcher)
+        additionalViewModels.add(testViewModel)
 
         // Then: lastSyncAt should reflect the stored timestamp
         assertEquals(expectedTimestamp, testViewModel.lastSyncAt.value)

@@ -14,22 +14,31 @@ class SymbolicNotebookEvaluatorTest {
     @Test
     fun notebookEvaluatesInOrderAndRetainsIdentity() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val start = SystemClock.elapsedRealtime()
-        val kernel = MathicsKernel(context)
-        val firstMs = SystemClock.elapsedRealtime() - start
+        var starts = 0
+        val notebook = PersistentSymbolicNotebook {
+            starts++
+            val kernel = MathicsKernel(context)
+            kernel::evaluate
+        }
         val lines = listOf("a = 3", "", "a^2", "% + 1").mapIndexed { i, input ->
             LineEntity(id = (i + 1).toLong(), fileId = 42, sortOrder = i, expression = input)
         }
-        val results = SymbolicNotebookEvaluator.evaluate(lines, kernel::evaluate)
+        val start = SystemClock.elapsedRealtime()
+        val results = notebook.run(lines)
+        val initialMs = SystemClock.elapsedRealtime() - start
         assertEquals(listOf("3", "", "9", "10"), results.map { it.result })
         assertEquals(lines.map { it.id }, results.map { it.id })
         assertEquals(lines.map { it.expression }, results.map { it.expression })
+        val appended = lines + LineEntity(id = 5, fileId = 42, sortOrder = 4, expression = "% + a")
         val warmStart = SystemClock.elapsedRealtime()
-        val fresh = MathicsKernel(context)
-        val warmMs = SystemClock.elapsedRealtime() - warmStart
-        assertEquals("False", fresh.evaluate("ValueQ[a]").getString("result"))
-        assertEquals("4", fresh.evaluate("2+2").getString("result"))
-        Log.i("AxiomTiming", "Notebook kernel initialization: first=$firstMs ms warm=$warmMs ms")
-        println("AxiomTiming: notebook kernel initialization first=$firstMs ms warm=$warmMs ms")
+        assertEquals("13", notebook.run(appended).last().result)
+        val appendMs = SystemClock.elapsedRealtime() - warmStart
+        assertEquals(1, starts)
+        val edited = appended.toMutableList().apply { this[0] = this[0].copy(expression = "a = 4") }
+        assertEquals("21", notebook.run(edited).last().result)
+        assertEquals(2, starts)
+        assertEquals("21", notebook.run(edited, forceRestart = true).last().result)
+        assertEquals(3, starts)
+        Log.i("AxiomTiming", "Notebook: initial=$initialMs ms append=$appendMs ms")
     }
 }
