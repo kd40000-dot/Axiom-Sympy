@@ -25,8 +25,8 @@ object NotebookArchive {
     private const val FORMAT = "axiom-notebook"
     private const val VERSION = 1
     private const val MAX_ENTRY_BYTES = 16 * 1024 * 1024
-    private const val MAX_ARCHIVE_BYTES = 128L * 1024 * 1024
-    private const val MAX_ENTRIES = 4096
+    internal const val MAX_ARCHIVE_BYTES = 128L * 1024 * 1024
+    internal const val MAX_ENTRIES = 4096
     private const val MAX_CELLS = 100000
 
     private fun hash(text: String): String =

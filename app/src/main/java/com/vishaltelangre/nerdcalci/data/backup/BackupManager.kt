@@ -263,17 +263,25 @@ object BackupManager {
     private suspend fun writeToAppStorage(context: Context, dao: CalculatorDao, keepLatestCount: Int): Result<String> {
         return withContext(Dispatchers.IO) {
             try {
-                val outputFile = File(getBackupDirectory(context), generateBackupFileName())
-                val exportedCount = FileOutputStream(outputFile).use { outputStream ->
-                    writeBackupZip(context, dao, outputStream)
+                val directory = getBackupDirectory(context)
+                val outputFile = File(directory, generateBackupFileName())
+                val staged = File.createTempFile("axiom-backup-", ".partial", directory)
+                try {
+                    val exportedCount = FileOutputStream(staged).use { outputStream ->
+                        writeBackupZip(context, dao, outputStream)
+                    }
+                    if (exportedCount == 0) {
+                        return@withContext Result.success("No files to back up")
+                    }
+                    // Never overwrite an existing backup (including simultaneous backups).
+                    val unique = File(directory, outputFile.nameWithoutExtension + "-" +
+                        java.util.UUID.randomUUID().toString() + ".zip")
+                    check(staged.renameTo(unique)) { "Could not finalize backup" }
+                    enforceAppStorageRetention(context, keepLatestCount)
+                    Result.success("Backed up $exportedCount file(s)")
+                } finally {
+                    staged.delete()
                 }
-                if (exportedCount == 0) {
-                    outputFile.delete()
-                    return@withContext Result.success("No files to back up")
-                }
-
-                enforceAppStorageRetention(context, keepLatestCount)
-                Result.success("Backed up $exportedCount file(s)")
             } catch (e: Exception) {
                 Result.failure(e)
             }
@@ -291,17 +299,19 @@ object BackupManager {
                 val backupFile = folder.createFile(Constants.EXPORT_MIME_TYPE, generateBackupFileName())
                     ?: return@withContext Result.failure(Exception("Could not create backup file"))
 
-                val exportedCount = context.contentResolver.openOutputStream(backupFile.uri)?.use { output ->
-                    writeBackupZip(context, dao, output)
-                } ?: return@withContext Result.failure(Exception("Could not open backup output stream"))
+                var completed = false
+                try {
+                    val exportedCount = context.contentResolver.openOutputStream(backupFile.uri)?.use { output ->
+                        writeBackupZip(context, dao, output)
+                    } ?: throw IllegalStateException("Could not open backup output stream")
 
-                if (exportedCount == 0) {
-                    backupFile.delete()
-                    return@withContext Result.success("No files to back up")
+                    if (exportedCount == 0) return@withContext Result.success("No files to back up")
+                    completed = true
+                    enforceCustomFolderRetention(context, folder, settings.keepLatestCount)
+                    Result.success("Backed up $exportedCount file(s)")
+                } finally {
+                    if (!completed) runCatching { backupFile.delete() }
                 }
-
-                enforceCustomFolderRetention(context, folder, settings.keepLatestCount)
-                Result.success("Backed up $exportedCount file(s)")
             } catch (e: Exception) {
                 Result.failure(e)
             }
@@ -375,15 +385,20 @@ object BackupManager {
     internal suspend fun writeBackupZip(context: Context, dao: CalculatorDao, outputStream: OutputStream): Int {
         val modes = NotebookModeStore.read(prefs(context))
         val snapshots = dao.snapshotNotebooksForBackup()
+        require(snapshots.size <= NotebookArchive.MAX_ENTRIES) { "Too many notebooks for one backup" }
+        var totalBytes = 0L
         ZipOutputStream(outputStream).use { zipOut ->
             snapshots.forEachIndexed { index, (file, lines) ->
                 val content = NotebookArchive.encode(NotebookArchiveEntry(
                     file, !file.isGlobal && file.syncId in modes, lines
                 ))
+                val bytes = content.toByteArray(Charsets.UTF_8)
+                totalBytes += bytes.size
+                require(totalBytes <= NotebookArchive.MAX_ARCHIVE_BYTES) { "Backup exceeds archive size limit" }
                 val entry = ZipEntry("notebooks/$index${NotebookArchive.EXTENSION}")
                 entry.time = file.lastModified
                 zipOut.putNextEntry(entry)
-                zipOut.write(content.toByteArray(Charsets.UTF_8))
+                zipOut.write(bytes)
                 zipOut.closeEntry()
             }
         }
@@ -601,7 +616,16 @@ object BackupManager {
                                 else -> finalModifiedTime
                             }
 
-                            val syncId = metadata.id ?: java.util.UUID.randomUUID().toString()
+                            val legacyIdentity = metadata.id?.let { dao.getFileBySyncId(it) }
+                            val symbolicKeys = NotebookModeStore.read(prefs(context))
+                            require(fileToDelete?.syncId !in symbolicKeys) {
+                                "Legacy backup cannot replace a symbolic notebook; keep both instead"
+                            }
+                            require(legacyIdentity == null || (fileToDelete == null && finalFileName != fileName)) {
+                                "Legacy backup identity already exists; use Keep Both or a native Axiom backup"
+                            }
+                            val syncId = if (legacyIdentity != null) java.util.UUID.randomUUID().toString()
+                                else metadata.id ?: java.util.UUID.randomUUID().toString()
                             val fileId = dao.insertFile(
                                 FileEntity(
                                     name = finalFileName,
