@@ -2166,7 +2166,7 @@ private fun LineRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(IntrinsicSize.Min)
+            .then(if (isSymbolic) Modifier else Modifier.height(IntrinsicSize.Min))
             .background(if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f) else Color.Transparent)
             .then(
                 if (isInSelectionMode) {

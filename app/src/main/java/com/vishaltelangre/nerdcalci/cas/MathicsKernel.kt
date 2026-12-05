@@ -1,6 +1,8 @@
 package com.vishaltelangre.nerdcalci.cas
 
 import android.content.Context
+import android.util.Log
+import android.os.SystemClock
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
@@ -19,8 +21,18 @@ class MathicsKernel(context: Context) {
     }
 
     @Synchronized
-    fun evaluate(expression: String): JSONObject =
-        JSONObject(session.callAttr("evaluate", expression).toString())
+    fun evaluate(expression: String): JSONObject {
+        val started = SystemClock.elapsedRealtime()
+        Log.d("AxiomKernel", "Evaluation started (input length=${expression.length})")
+        try {
+            return JSONObject(session.callAttr("evaluate", expression).toString()).also {
+                Log.d("AxiomKernel", "Evaluation completed in ${SystemClock.elapsedRealtime() - started} ms (output length=${it.optString("result").length}, latex length=${it.optString("latex").length})")
+            }
+        } catch (e: Exception) {
+            Log.e("AxiomKernel", "Evaluation failed", e)
+            throw e
+        }
+    }
 
     @Synchronized
     fun reset() {

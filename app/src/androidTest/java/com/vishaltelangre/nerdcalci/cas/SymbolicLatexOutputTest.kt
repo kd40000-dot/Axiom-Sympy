@@ -41,6 +41,33 @@ class SymbolicLatexOutputTest {
         assertNull(SymbolicLatexRenderer.create(context, "\\includegraphics{anything}", 48f, Color.WHITE))
     }
 
+    @Test fun reportedLogisticNotebookEvaluatesAndRenders() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val kernel = MathicsKernel(context)
+        val expressions = listOf(
+            "clear[\"Global\"]",
+            "(* K = 100 *)",
+            "(* B0 = 10 *)",
+            "B1 = 26.948745",
+            "eq = D[B[t],t] == r B[t] (1-B[t]/K)",
+            "B[t_]=DSolve[ eq, B[t], t][[1]][[1]][[2]]",
+            "sol=B[2] /. {K->100, C[1]->10}",
+            "Solve[sol == B1,r]",
+        )
+        for ((index, expression) in expressions.withIndex()) {
+            android.util.Log.i("AxiomRegression", "Running reported notebook line ${index + 1}")
+            val response = kernel.evaluate(expression)
+            assertTrue(response.has("result"))
+            assertTrue(response.has("latex"))
+            if (!response.isNull("latex")) {
+                val bitmap = SymbolicLatexRenderer.render(context, response.getString("latex"), 60f, Color.WHITE)
+                android.util.Log.i("AxiomRegression", "Line ${index + 1}: ${if (bitmap != null) "rendered" else "plain text fallback"}")
+                bitmap?.recycle()
+            }
+        }
+        assertEquals("4", kernel.evaluate("2+2").getString("result"))
+    }
+
     @Test fun upgradeExistingNotebookWithoutLosingResults() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "axiom-migration-10-11"

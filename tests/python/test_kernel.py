@@ -63,6 +63,25 @@ class KernelTest(unittest.TestCase):
         self.assertIsNone(result["latex"])
         self.assertEqual(self.evaluate("a")["result"], "3")
 
+    def test_reported_logistic_notebook_does_not_raise(self):
+        expressions = [
+            "clear[\"Global\"]",
+            "(* K = 100 *)",
+            "(* B0 = 10 *)",
+            "B1 = 26.948745",
+            "eq = D[B[t],t] == r B[t] (1-B[t]/K)",
+            "B[t_]=DSolve[ eq, B[t], t][[1]][[1]][[2]]",
+            "sol=B[2] /. {K->100, C[1]->10}",
+            "Solve[sol == B1,r]",
+        ]
+        for number, expression in enumerate(expressions, 1):
+            with self.subTest(line=number):
+                result = self.evaluate(expression)
+                self.assertIn("result", result)
+                self.assertIn("latex", result)
+                self.assertIn("out", result)
+        self.assertEqual(self.evaluate("2+2")["result"], "4")
+
 
 if __name__ == "__main__":
     unittest.main()

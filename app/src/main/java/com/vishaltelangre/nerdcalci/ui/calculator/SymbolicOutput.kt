@@ -1,7 +1,9 @@
 package com.vishaltelangre.nerdcalci.ui.calculator
 
 import android.content.Context
-import androidx.compose.foundation.Canvas
+import android.graphics.Bitmap
+import android.util.Log
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -17,13 +19,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vishaltelangre.nerdcalci.data.local.entities.LineEntity
@@ -53,8 +52,38 @@ object SymbolicLatexRenderer {
                 .align(JLatexMathDrawable.ALIGN_LEFT)
                 .fitCanvas(false)
                 .build()
-                .takeIf { it.intrinsicWidth in 1..16384 && it.intrinsicHeight in 1..4096 }
-        } catch (_: Exception) {
+                .takeIf { it.intrinsicWidth in 1..8192 && it.intrinsicHeight in 1..2048 &&
+                    it.intrinsicWidth.toLong() * it.intrinsicHeight <= 2_000_000L }
+        } catch (e: Exception) {
+            Log.w("AxiomLatex", "Formula parsing failed; using text", e)
+            null
+        } catch (e: StackOverflowError) {
+            Log.w("AxiomLatex", "Formula nesting exceeded renderer stack; using text", e)
+            null
+        }
+    }
+
+    /** Draw using a bounded software canvas before Compose layout/drawing. */
+    fun render(context: Context, latex: String?, sizePx: Float, color: Int): Bitmap? {
+        var bitmap: Bitmap? = null
+        return try {
+            val drawable = create(context, latex, sizePx, color) ?: return null
+            val target = Bitmap.createBitmap(drawable.intrinsicWidth, drawable.intrinsicHeight, Bitmap.Config.ARGB_8888)
+            bitmap = target
+            drawable.setBounds(0, 0, target.width, target.height)
+            drawable.draw(android.graphics.Canvas(target))
+            target
+        } catch (e: Exception) {
+            bitmap?.recycle()
+            Log.w("AxiomLatex", "Formula drawing failed; using text", e)
+            null
+        } catch (e: StackOverflowError) {
+            bitmap?.recycle()
+            Log.w("AxiomLatex", "Formula drawing exceeded stack; using text", e)
+            null
+        } catch (e: OutOfMemoryError) {
+            bitmap?.recycle()
+            Log.w("AxiomLatex", "Formula exceeds available memory; using text", e)
             null
         }
     }
@@ -66,8 +95,8 @@ internal fun SymbolicOutput(line: LineEntity, fontSize: Float, enabled: Boolean,
     val density = LocalDensity.current
     val color = MaterialTheme.colorScheme.onSurface
     val sizePx = with(density) { (fontSize + 2f).sp.toPx() }
-    val drawable = remember(line.resultLatex, sizePx, color, context) {
-        SymbolicLatexRenderer.create(context, line.resultLatex, sizePx, color.toArgb())
+    val bitmap = remember(line.resultLatex, sizePx, color, context) {
+        SymbolicLatexRenderer.render(context, line.resultLatex, sizePx, color.toArgb())?.asImageBitmap()
     }
     Column(
         Modifier.fillMaxWidth()
@@ -75,16 +104,11 @@ internal fun SymbolicOutput(line: LineEntity, fontSize: Float, enabled: Boolean,
             .clickable(enabled = enabled, onClickLabel = "Copy result") { onCopy(line.result) }
             .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
-        if (drawable != null) {
-            val width = with(density) { drawable.intrinsicWidth.toDp() }
-            val height = with(density) { drawable.intrinsicHeight.toDp() }
+        if (bitmap != null) {
+            val width = with(density) { bitmap.width.toDp() }
+            val height = with(density) { bitmap.height.toDp() }
             Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState(), enabled = enabled)) {
-                Canvas(Modifier.size(width, height).semantics { contentDescription = line.result }) {
-                    drawIntoCanvas {
-                        drawable.setBounds(0, 0, size.width.toInt(), size.height.toInt())
-                        drawable.draw(it.nativeCanvas)
-                    }
-                }
+                Image(bitmap = bitmap, contentDescription = line.result, modifier = Modifier.size(width, height))
             }
             line.resultDiagnostics?.takeIf { it.isNotBlank() }?.let {
                 Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant,
