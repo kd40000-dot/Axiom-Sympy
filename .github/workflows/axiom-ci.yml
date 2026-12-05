@@ -88,7 +88,7 @@ jobs:
           script: |
             adb install app/build/outputs/apk/debug/app-debug.apk
             adb install app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            bash scripts/android-cas-regression.sh
+            bash scripts/android-cas-regression.sh io.github.kd40000_dot.axiom.dev.debug
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
@@ -124,7 +124,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        channel: [development, production]
+        include:
+          - channel: development
+            app_id: io.github.kd40000_dot.axiom.dev
+          - channel: production
+            app_id: io.github.kd40000_dot.axiom
     runs-on: ubuntu-latest
     env:
       AXIOM_CHANNEL: ${{ matrix.channel }}
@@ -180,8 +184,7 @@ jobs:
           script: |
             adb install smoke/app.apk
             adb install smoke/test.apk
-            if [[ "$AXIOM_CHANNEL" == development ]]; then export AXIOM_TEST_APP_ID=io.github.kd40000_dot.axiom.dev; else export AXIOM_TEST_APP_ID=io.github.kd40000_dot.axiom; fi
-            bash scripts/android-cas-regression.sh
+            bash scripts/android-cas-regression.sh "${{ matrix.app_id }}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

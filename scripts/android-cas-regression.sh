@@ -2,12 +2,23 @@
 # Keep the emulator alive long enough to collect evidence after native process death.
 set -uo pipefail
 
-target="${AXIOM_TEST_APP_ID:-io.github.kd40000_dot.axiom.dev.debug}"
+target="${1:?Pass the tested APK application ID as argument}"
+case "$target" in
+    io.github.kd40000_dot.axiom|io.github.kd40000_dot.axiom.dev|io.github.kd40000_dot.axiom.debug|io.github.kd40000_dot.axiom.dev.debug) ;;
+    *) echo "Unexpected application ID: $target" >&2; exit 2 ;;
+esac
 runner="$target.test/androidx.test.runner.AndroidJUnitRunner"
 package=com.vishaltelangre.nerdcalci.cas
 out=android-cas-diagnostics
 mkdir -p "$out"
 failed=0
+
+# Fail immediately on mismatched installed instrumentation rather than running every test.
+if ! adb shell pm list instrumentation | tr -d "\r" | tee "$out/installed-instrumentation.txt" | grep -Fx "instrumentation:$runner (target=$target)"; then
+    echo "::error::Expected instrumentation $runner targeting $target not installed"
+    cat "$out/installed-instrumentation.txt"
+    exit 1
+fi
 
 run_case() {
     local name="$1" classes="$2" expected="$3" limit="${4:-150}" rc=0
