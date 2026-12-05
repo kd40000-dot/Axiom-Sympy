@@ -74,6 +74,7 @@ data class RestoreProgressState(
     val total: Int = 0,
     val currentFile: String = "",
     val conflictFile: String? = null,
+    val conflictIsGlobal: Boolean = false,
     val localConflictModified: Long = 0L,
     val zipConflictModified: Long = 0L,
     val applyToAll: ConflictResolution? = null,
@@ -374,9 +375,32 @@ class CalculatorViewModel(
         }
     }
 
+    private suspend fun requestRestoreConflict(
+        fileName: String, localModified: Long, zipModified: Long, isGlobal: Boolean
+    ): ConflictResolution {
+        val state = _restoreProgress.value
+        // Global conflicts always require an explicit choice, independent of
+        // any remembered decision for ordinary notebooks.
+        if (!isGlobal) state.applyToAll?.let { return it }
+        val deferred = kotlinx.coroutines.CompletableDeferred<ConflictResolution>()
+        conflictDeferred = deferred
+        _restoreProgress.value = state.copy(
+            conflictFile = fileName, conflictIsGlobal = isGlobal,
+            localConflictModified = localModified, zipConflictModified = zipModified
+        )
+        return try {
+            deferred.await()
+        } finally {
+            conflictDeferred = null
+            _restoreProgress.value = _restoreProgress.value.copy(conflictFile = null, conflictIsGlobal = false)
+        }
+    }
+
     fun resolveConflict(resolution: ConflictResolution, rememberChoice: Boolean) {
-        if (rememberChoice) {
-            _restoreProgress.value = _restoreProgress.value.copy(applyToAll = resolution)
+        val state = _restoreProgress.value
+        if (state.conflictIsGlobal && resolution == ConflictResolution.KEEP_BOTH_FILES) return
+        if (rememberChoice && !state.conflictIsGlobal) {
+            _restoreProgress.value = state.copy(applyToAll = resolution)
         }
         conflictDeferred?.complete(resolution)
     }
@@ -842,21 +866,8 @@ class CalculatorViewModel(
                         currentFile = fileName
                     )
                 },
-                onConflict = conflict@ { fileName, localModified, zipModified ->
-                    val state = _restoreProgress.value
-                    if (state.applyToAll != null) return@conflict state.applyToAll
-
-                    _restoreProgress.value = _restoreProgress.value.copy(
-                        conflictFile = fileName,
-                        localConflictModified = localModified,
-                        zipConflictModified = zipModified
-                    )
-                    val deferred = kotlinx.coroutines.CompletableDeferred<ConflictResolution>()
-                    conflictDeferred = deferred
-                    val res = deferred.await()
-                    conflictDeferred = null
-                    _restoreProgress.value = _restoreProgress.value.copy(conflictFile = null)
-                    res
+                onConflict = { fileName, localModified, zipModified, isGlobal ->
+                    requestRestoreConflict(fileName, localModified, zipModified, isGlobal)
                 }
             )
         }, onSuccess = {
@@ -1683,21 +1694,8 @@ class CalculatorViewModel(
                         currentFile = fileName
                     )
                 },
-                onConflict = conflict@ { fileName, localModified, zipModified ->
-                    val state = _restoreProgress.value
-                    if (state.applyToAll != null) return@conflict state.applyToAll
-
-                    _restoreProgress.value = _restoreProgress.value.copy(
-                        conflictFile = fileName,
-                        localConflictModified = localModified,
-                        zipConflictModified = zipModified
-                    )
-                    val deferred = kotlinx.coroutines.CompletableDeferred<ConflictResolution>()
-                    conflictDeferred = deferred
-                    val res = deferred.await()
-                    conflictDeferred = null
-                    _restoreProgress.value = _restoreProgress.value.copy(conflictFile = null)
-                    res
+                onConflict = { fileName, localModified, zipModified, isGlobal ->
+                    requestRestoreConflict(fileName, localModified, zipModified, isGlobal)
                 }
             )
         }, onSuccess = {

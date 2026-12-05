@@ -45,7 +45,7 @@ class BackupManagerTest {
         val content = "10+10 # 20\n\n# this is a dedicated comment\na = 10 # my comment\nb = 20 + 5 # another comment\nsum # this is total # 35"
         val zipBytes = createMockZip("test_file", content)
 
-        BackupManager.importFromZip(mockContext, dao, { ByteArrayInputStream(zipBytes) }, { _, _, _ -> }, { _, _, _ -> ConflictResolution.KEEP_LOCAL_FILE })
+        BackupManager.importFromZip(mockContext, dao, { ByteArrayInputStream(zipBytes) }, { _, _, _ -> }, { _, _, _, _ -> ConflictResolution.KEEP_LOCAL_FILE })
 
         val importedFile = dao.files.single { it.name == "test_file" }
         val importedLines = dao.getLinesForFileSync(importedFile.id)
@@ -71,7 +71,7 @@ class BackupManagerTest {
             dao,
             { ByteArrayInputStream(zipBytes) },
             onProgress = { _, _, _ -> },
-            onConflict = { _, _, _ -> ConflictResolution.KEEP_LOCAL_FILE }
+            onConflict = { _, _, _, _ -> ConflictResolution.KEEP_LOCAL_FILE }
         )
 
         assertEquals(1, result.processedCount)
@@ -97,7 +97,7 @@ class BackupManagerTest {
             dao,
             { ByteArrayInputStream(zipBytes) },
             onProgress = { _, _, _ -> },
-            onConflict = { _, _, _ -> ConflictResolution.REPLACE_WITH_FILE_FROM_ZIP }
+            onConflict = { _, _, _, _ -> ConflictResolution.REPLACE_WITH_FILE_FROM_ZIP }
         )
 
         assertEquals(1, result.processedCount)
@@ -126,7 +126,7 @@ class BackupManagerTest {
             dao,
             { ByteArrayInputStream(zipBytes) },
             onProgress = { _, _, _ -> },
-            onConflict = { _, _, _ -> ConflictResolution.KEEP_BOTH_FILES }
+            onConflict = { _, _, _, _ -> ConflictResolution.KEEP_BOTH_FILES }
         )
 
         assertEquals(1, result.processedCount)
@@ -162,7 +162,7 @@ class BackupManagerTest {
             dao,
             { ByteArrayInputStream(zipBytes) },
             onProgress = { _, _, _ -> },
-            onConflict = { _, _, _ -> ConflictResolution.REPLACE_WITH_FILE_FROM_ZIP }
+            onConflict = { _, _, _, _ -> ConflictResolution.REPLACE_WITH_FILE_FROM_ZIP }
         )
 
         val importedFile = dao.files.find { it.name == "meta_file" }!!
@@ -188,7 +188,7 @@ class BackupManagerTest {
             dao,
             { ByteArrayInputStream(zipBytes) },
             onProgress = { _: Int, _: Int, _: String -> },
-            onConflict = { _: String, _: Long, _: Long -> ConflictResolution.REPLACE_WITH_FILE_FROM_ZIP }
+            onConflict = { _: String, _: Long, _: Long, _: Boolean -> ConflictResolution.REPLACE_WITH_FILE_FROM_ZIP }
         )
 
         val importedFile = dao.files.find { it.name == "locked_file" }!!
@@ -207,7 +207,7 @@ class BackupManagerTest {
             dao,
             { ByteArrayInputStream(zipBytes) },
             onProgress = { _: Int, _: Int, _: String -> },
-            onConflict = { _: String, _: Long, _: Long -> ConflictResolution.REPLACE_WITH_FILE_FROM_ZIP }
+            onConflict = { _: String, _: Long, _: Long, _: Boolean -> ConflictResolution.REPLACE_WITH_FILE_FROM_ZIP }
         )
 
         val importedFile = dao.files.find { it.name == "unlocked_file" }!!
@@ -228,11 +228,35 @@ class BackupManagerTest {
             dao,
             { ByteArrayInputStream(zipBytes) },
             onProgress = { _: Int, _: Int, _: String -> },
-            onConflict = { _: String, _: Long, _: Long -> ConflictResolution.REPLACE_WITH_FILE_FROM_ZIP }
+            onConflict = { _: String, _: Long, _: Long, _: Boolean -> ConflictResolution.REPLACE_WITH_FILE_FROM_ZIP }
         )
 
         val importedFile = dao.files.find { it.name == "sync_file" }!!
         // lastModified should be "now" when sync is on
         assertTrue(Math.abs(System.currentTimeMillis() - importedFile.lastModified) < 2000L)
+    }
+
+    @Test fun `legacy global conflict prompts and replaces in place`() = runBlocking {
+        val dao = FakeCalculatorDao()
+        val existing = FileEntity(name = "Global", isGlobal = true, syncId = "global-id")
+        val id = dao.insertFile(existing)
+        dao.addLine(LineEntity(fileId = id, expression = "x = 1", sortOrder = 0))
+        val bytes = createMockZip("Global", "# @metadata {\"isGlobal\":true,\"id\":\"global-id\"}\nx = 2")
+        val keep = BackupManager.importFromZip(mockContext, dao, { ByteArrayInputStream(bytes) },
+            { _, _, _ -> }, { _, _, _, isGlobal ->
+                assertTrue(isGlobal)
+                ConflictResolution.KEEP_LOCAL_FILE
+            })
+        assertEquals(1, keep.skippedCount)
+        assertEquals("x = 1", dao.getLinesForFileSync(id).single().expression)
+        val replace = BackupManager.importFromZip(mockContext, dao, { ByteArrayInputStream(bytes) },
+            { _, _, _ -> }, { _, _, _, isGlobal ->
+                assertTrue(isGlobal)
+                ConflictResolution.REPLACE_WITH_FILE_FROM_ZIP
+            })
+        assertEquals(1, replace.overwrittenCount)
+        assertEquals(1, dao.files.size)
+        assertEquals(id, dao.files.single().id)
+        assertEquals("x = 2", dao.getLinesForFileSync(id).single().expression)
     }
 }

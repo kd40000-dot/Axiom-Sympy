@@ -149,7 +149,7 @@ object BackupManager {
         dao: CalculatorDao,
         inputUri: Uri,
         onProgress: suspend (current: Int, total: Int, fileName: String) -> Unit,
-        onConflict: suspend (fileName: String, localModified: Long, zipModified: Long) -> ConflictResolution
+        onConflict: suspend (fileName: String, localModified: Long, zipModified: Long, isGlobal: Boolean) -> ConflictResolution
     ): Result<RestoreResult> {
         return withContext(Dispatchers.IO) {
             try {
@@ -225,7 +225,7 @@ object BackupManager {
         dao: CalculatorDao,
         backup: BackupFileInfo,
         onProgress: suspend (current: Int, total: Int, fileName: String) -> Unit,
-        onConflict: suspend (fileName: String, localModified: Long, zipModified: Long) -> ConflictResolution
+        onConflict: suspend (fileName: String, localModified: Long, zipModified: Long, isGlobal: Boolean) -> ConflictResolution
     ): Result<RestoreResult> {
         return withContext(Dispatchers.IO) {
             try {
@@ -408,7 +408,7 @@ object BackupManager {
     private suspend fun restoreNativeArchive(
         context: Context, dao: CalculatorDao, entries: List<NotebookArchiveEntry>,
         onProgress: suspend (Int, Int, String) -> Unit,
-        onConflict: suspend (String, Long, Long) -> ConflictResolution
+        onConflict: suspend (String, Long, Long, Boolean) -> ConflictResolution
     ): RestoreResult {
         var added = 0
         var overwritten = 0
@@ -432,7 +432,7 @@ object BackupManager {
             var restored = incoming
             var replacing: FileEntity? = null
             if (existing != null) {
-                when (onConflict(incoming.name, existing.lastModified, incoming.lastModified)) {
+                when (onConflict(incoming.name, existing.lastModified, incoming.lastModified, incoming.isGlobal)) {
                     ConflictResolution.KEEP_LOCAL_FILE -> {
                         skipped++
                         continue
@@ -464,7 +464,7 @@ object BackupManager {
         dao: CalculatorDao,
         streamSupplier: () -> InputStream,
         onProgress: suspend (current: Int, total: Int, fileName: String) -> Unit,
-        onConflict: suspend (fileName: String, localModified: Long, zipModified: Long) -> ConflictResolution
+        onConflict: suspend (fileName: String, localModified: Long, zipModified: Long, isGlobal: Boolean) -> ConflictResolution
     ): RestoreResult {
         val native = withContext(Dispatchers.IO) {
             streamSupplier().use { NotebookArchive.readNativeArchive(it, Constants.EXPORT_FILE_EXTENSION) }
@@ -541,14 +541,27 @@ object BackupManager {
                              val finalFileName = if (metadata.isGlobal) {
                                  val existingGlobal = dao.getGlobalFile()
                                  if (existingGlobal != null) {
-                                     fileToDelete = existingGlobal
-                                     isOverwrite = true
-                                     overwrittenCount++
-                                     "${fileName}_importing_${System.currentTimeMillis()}"
+                                     val decision = onConflict(fileName, existingGlobal.lastModified,
+                                         metadata.lastModified.takeIf { it >= 0 } ?: entry.time, true)
+                                     when (decision) {
+                                         ConflictResolution.KEEP_LOCAL_FILE -> {
+                                             skippedCount++
+                                             zipIn.closeEntry()
+                                             entry = zipIn.nextEntry
+                                             continue
+                                         }
+                                         ConflictResolution.KEEP_BOTH_FILES ->
+                                             error("Only one global notebook can exist")
+                                         ConflictResolution.REPLACE_WITH_FILE_FROM_ZIP -> {
+                                             fileToDelete = existingGlobal
+                                             isOverwrite = true
+                                             overwrittenCount++
+                                         }
+                                     }
                                  } else {
                                      addedCount++
-                                     fileName
                                  }
+                                 fileName
                              } else if (existingNames.contains(fileName)) {
                                  val existingFile = dao.getFileByName(fileName)
                                  val localModified = existingFile?.lastModified ?: 0L
@@ -557,7 +570,7 @@ object BackupManager {
                                  } else {
                                      entry.time
                                  }
-                                 val decision = onConflict(fileName, localModified, zipModified)
+                                 val decision = onConflict(fileName, localModified, zipModified, false)
                                  if (decision == ConflictResolution.KEEP_LOCAL_FILE) {
                                      skippedCount++
                                      zipIn.closeEntry()
@@ -614,6 +627,30 @@ object BackupManager {
                                 metadata.createdAt != -1L -> metadata.createdAt
                                 entryCreatedTime != -1L -> entryCreatedTime
                                 else -> finalModifiedTime
+                            }
+
+                            if (metadata.isGlobal) {
+                                // The global notebook is a singleton. Restore in place atomically,
+                                // rather than inserting a second global row and deleting the first.
+                                val restoredGlobal = FileEntity(
+                                    name = fileName,
+                                    lastModified = finalModifiedTime,
+                                    createdAt = finalCreateTime,
+                                    isPinned = metadata.isPinned,
+                                    isLocked = metadata.isLocked,
+                                    isGlobal = true,
+                                    syncId = metadata.id ?: fileToDelete?.syncId ?: java.util.UUID.randomUUID().toString(),
+                                    tags = metadata.tags
+                                )
+                                val cells = expressions.mapIndexed { index, expr ->
+                                    LineEntity(fileId = 0, sortOrder = index, expression = expr)
+                                }
+                                val calculated = MathEngine.calculate(cells, fileContextLoader)
+                                dao.restoreArchivedNotebook(restoredGlobal, calculated, fileToDelete)
+                                existingNames.add(fileName)
+                                zipIn.closeEntry()
+                                entry = zipIn.nextEntry
+                                continue
                             }
 
                             val legacyIdentity = metadata.id?.let { dao.getFileBySyncId(it) }

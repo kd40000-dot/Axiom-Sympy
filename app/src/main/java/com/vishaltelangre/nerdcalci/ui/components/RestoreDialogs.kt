@@ -224,14 +224,15 @@ fun RestoreProgressDialog(
     current: Int,
     total: Int,
     conflictFile: String? = null,
+    conflictIsGlobal: Boolean = false,
     localModified: Long = 0L,
     zipModified: Long = 0L,
     onResolveConflict: (ConflictResolution, Boolean) -> Unit = { _, _ -> },
     onCancel: () -> Unit = {}
 ) {
     if (!visible) return
-    val rememberChoice = remember { mutableStateOf(false) }
-    var selectedResolution by remember { mutableStateOf(ConflictResolution.KEEP_LOCAL_FILE) }
+    val rememberChoice = remember(conflictFile, conflictIsGlobal) { mutableStateOf(false) }
+    var selectedResolution by remember(conflictFile, conflictIsGlobal) { mutableStateOf(ConflictResolution.KEEP_LOCAL_FILE) }
 
     val dateFormat = remember { SimpleDateFormat("MMM d, yyyy h:mm a", java.util.Locale.getDefault()) }
 
@@ -328,51 +329,58 @@ fun RestoreProgressDialog(
                             }
                         }
 
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { selectedResolution = ConflictResolution.KEEP_BOTH_FILES }
-                                .padding(vertical = 4.dp)
-                        ) {
-                            RadioButton(
-                                selected = selectedResolution == ConflictResolution.KEEP_BOTH_FILES,
-                                onClick = { selectedResolution = ConflictResolution.KEEP_BOTH_FILES }
-                            )
-                            Column(modifier = Modifier.padding(start = 8.dp)) {
-                                Text("Keep both files", style = MaterialTheme.typography.bodyLarge)
-                                Text(
-                                    text = "Rename file imported from ZIP",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = 4.dp)
+                        if (!conflictIsGlobal) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { selectedResolution = ConflictResolution.KEEP_BOTH_FILES }
+                                    .padding(vertical = 4.dp)
+                            ) {
+                                RadioButton(
+                                    selected = selectedResolution == ConflictResolution.KEEP_BOTH_FILES,
+                                    onClick = { selectedResolution = ConflictResolution.KEEP_BOTH_FILES }
                                 )
+                                Column(modifier = Modifier.padding(start = 8.dp)) {
+                                    Text("Keep both files", style = MaterialTheme.typography.bodyLarge)
+                                    Text(
+                                        text = "Rename file imported from ZIP",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(top = 4.dp)
+                                    )
+                                }
                             }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.clickable { rememberChoice.value = !rememberChoice.value }
-                    ) {
-                        Checkbox(
-                            checked = rememberChoice.value,
-                            onCheckedChange = { rememberChoice.value = it }
-                        )
-                        Text(
-                            text = "Apply this choice to all conflicts",
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(start = 8.dp)
-                        )
+                    if (conflictIsGlobal) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text("Only one global file can exist.", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        Spacer(modifier = Modifier.height(16.dp))
+    
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.clickable { rememberChoice.value = !rememberChoice.value }
+                        ) {
+                            Checkbox(
+                                checked = rememberChoice.value,
+                                onCheckedChange = { rememberChoice.value = it }
+                            )
+                            Text(
+                                text = "Apply this choice to all conflicts",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(start = 8.dp)
+                            )
+                        }
                     }
                 }
             }
         },
         confirmButton = {
             if (conflictFile != null) {
-                TextButton(onClick = { onResolveConflict(selectedResolution, rememberChoice.value) }) {
+                TextButton(onClick = { onResolveConflict(selectedResolution, !conflictIsGlobal && rememberChoice.value) }) {
                     Text("Continue")
                 }
             }

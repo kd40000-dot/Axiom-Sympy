@@ -56,7 +56,7 @@ class NotebookArchiveTest {
     }.toByteArray()
 
     private suspend fun restore(dao: FakeCalculatorDao, bytes: ByteArray, choice: ConflictResolution): RestoreResult =
-        BackupManager.importFromZip(context, dao, { ByteArrayInputStream(bytes) }, { _, _, _ -> }, { _, _, _ -> choice })
+        BackupManager.importFromZip(context, dao, { ByteArrayInputStream(bytes) }, { _, _, _ -> }, { _, _, _, _ -> choice })
 
     @Test fun exactRoundTrip() {
         val decoded = NotebookArchive.decode(NotebookArchive.encode(entry))
@@ -127,5 +127,44 @@ class NotebookArchiveTest {
             restore(dao, zip(NotebookArchive.encode(entry), NotebookArchive.encode(other)), ConflictResolution.KEEP_BOTH_FILES)
             fail("Expected duplicate identity rejection")
         } catch (_: IllegalArgumentException) { assertTrue(dao.files.isEmpty()) }
+    }
+
+    @Test fun globalConflictKeepLocalOrReplaceMaintainsSingleton() = runBlocking {
+        val dao = FakeCalculatorDao()
+        val local = source.copy(isGlobal = true)
+        val incoming = entry.copy(file = local.copy(syncId = "other-global-identity"), symbolic = false)
+        dao.addFile(local)
+        dao.addLine(lines.first().copy(result = "local"))
+        val bytes = zip(NotebookArchive.encode(incoming))
+        var prompted = false
+        val keep = BackupManager.importFromZip(context, dao, { ByteArrayInputStream(bytes) },
+            { _, _, _ -> }, { _, _, _, isGlobal ->
+                prompted = true
+                assertTrue(isGlobal)
+                ConflictResolution.KEEP_LOCAL_FILE
+            })
+        assertTrue(prompted)
+        assertEquals(1, keep.skippedCount)
+        assertEquals("local", dao.getLinesForFileSync(local.id).single().result)
+        val replaced = restore(dao, bytes, ConflictResolution.REPLACE_WITH_FILE_FROM_ZIP)
+        assertEquals(1, replaced.overwrittenCount)
+        assertEquals(1, dao.files.count { it.isGlobal })
+        assertEquals(local.id, dao.files.single().id)
+        assertEquals(incoming.file.syncId, dao.files.single().syncId)
+    }
+
+    @Test fun globalKeepBothRejectedWithoutChangingLocalNotebook() = runBlocking {
+        val dao = FakeCalculatorDao()
+        val global = source.copy(isGlobal = true)
+        dao.addFile(global)
+        dao.addLine(lines.first())
+        val incoming = entry.copy(file = global, symbolic = false)
+        try {
+            restore(dao, zip(NotebookArchive.encode(incoming)), ConflictResolution.KEEP_BOTH_FILES)
+            fail("Expected singleton rejection")
+        } catch (_: IllegalArgumentException) {
+            assertEquals(listOf(global), dao.files)
+            assertEquals(listOf(lines.first()), dao.getLinesForFileSync(global.id))
+        }
     }
 }

@@ -636,6 +636,7 @@ fun CalculatorNavHost(viewModel: CalculatorViewModel, navController: NavHostCont
         current = restoreProgress.current,
         total = restoreProgress.total,
         conflictFile = restoreProgress.conflictFile,
+        conflictIsGlobal = restoreProgress.conflictIsGlobal,
         localModified = restoreProgress.localConflictModified,
         zipModified = restoreProgress.zipConflictModified,
         onResolveConflict = { resolution, remember ->
