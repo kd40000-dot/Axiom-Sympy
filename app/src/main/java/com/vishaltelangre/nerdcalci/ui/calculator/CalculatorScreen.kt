@@ -1238,12 +1238,22 @@ fun CalculatorScreen(
                                 .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            val symbols = listOf(".", "_", "(", ")", "#", "=", "+", "-", "×", "÷", "%", "^", "\"", "°", "π")
-
-                            symbols.forEach { symbol ->
-                                ShortcutButton(text = symbol) {
-                                    currentlyFocusedLineId?.let { lineId ->
-                                        insertTextRequest = Pair(lineId, symbol)
+                            if (isSymbolic) {
+                                WolframEditor.shortcuts.forEach { shortcut ->
+                                    SymbolicShortcutButton(shortcut) { token ->
+                                        currentlyFocusedLineId?.let { lineId ->
+                                            insertTextRequest = Pair(lineId, token)
+                                        }
+                                    }
+                                }
+                            } else {
+                                val symbols = listOf(".", "_", "(", ")", "#", "=", "+", "-", "×", "÷", "%", "^", "\"", "°", "π")
+    
+                                symbols.forEach { symbol ->
+                                    ShortcutButton(text = symbol) {
+                                        currentlyFocusedLineId?.let { lineId ->
+                                            insertTextRequest = Pair(lineId, symbol)
+                                        }
                                     }
                                 }
                             }
@@ -1658,6 +1668,48 @@ private fun formatAnnotatedResult(
             append(formatted.substring(ellipsisIndex + 1))
         } else {
             append(formatted)
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SymbolicShortcutButton(shortcut: WolframEditor.Shortcut, onInsert: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        Surface(
+            modifier = Modifier.widthIn(min = 37.dp).height(37.dp),
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 1.dp,
+            shadowElevation = 2.dp
+        ) {
+            Box(
+                modifier = Modifier
+                    .combinedClickable(
+                        onClick = { onInsert(shortcut.text) },
+                        onLongClick = if (shortcut.alternatives.isEmpty()) null else { { expanded = true } }
+                    )
+                    .padding(horizontal = 8.dp)
+                    .border(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(8.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(shortcut.text, style = MaterialTheme.typography.bodyLarge.copy(
+                    fontFamily = FiraCodeFamily, fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurface)
+            }
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            properties = PopupProperties(focusable = false)
+        ) {
+            shortcut.alternatives.forEach { alternative ->
+                DropdownMenuItem(text = { Text(alternative) }, onClick = {
+                    expanded = false
+                    onInsert(alternative)
+                })
+            }
         }
     }
 }
@@ -2155,34 +2207,34 @@ private fun LineRow(
         }
     }
 
-    // Handle toolbar text insertion
+    // Handle toolbar text insertion.
     LaunchedEffect(insertTextRequest) {
-        if (insertTextRequest != null) {
-            val currentSelection = textFieldValue.selection
-            val currentText = textFieldValue.text
-            val cursorPosition = currentSelection.start
-
-            // Insert the text at cursor position
-            val newText = currentText.substring(
-                0,
-                cursorPosition
-            ) + insertTextRequest + currentText.substring(cursorPosition)
-            val newCursorPosition = cursorPosition + insertTextRequest.length
-
-            textFieldValue = textFieldValue.copy(
-                text = newText,
-                selection = TextRange(newCursorPosition)
-            )
-
-            val trimmedText = newText.trim()
-            if (trimmedText != line.expression) {
-                lastSentExpression = trimmedText
-                lastSentVersion++
-                onValueChange(trimmedText, lastSentVersion)
-            }
-
+        val token = insertTextRequest ?: return@LaunchedEffect
+        if (isLocked || isInSelectionMode) {
             onInsertHandled()
+            return@LaunchedEffect
         }
+        val selection = textFieldValue.selection
+        val currentText = textFieldValue.text
+        val edit = if (isSymbolic) {
+            WolframEditor.insert(currentText, selection.start, selection.end, token,
+                minOffset = if (lineNumber > 1 && currentText.startsWith(" ")) 1 else 0)
+        } else {
+            val cursor = selection.start
+            WolframEditor.Edit(currentText.substring(0, cursor) + token + currentText.substring(cursor),
+                cursor + token.length)
+        }
+        textFieldValue = textFieldValue.copy(text = edit.text,
+            selection = TextRange(edit.start, edit.end), composition = null)
+        val expression = if (isSymbolic) {
+            if (lineNumber > 1) edit.text.removePrefix(" ") else edit.text
+        } else edit.text.trim()
+        if (edit.text != currentText && expression != (lastSentExpression ?: line.expression)) {
+            lastSentExpression = expression
+            lastSentVersion++
+            onValueChange(expression, lastSentVersion)
+        }
+        onInsertHandled()
     }
 
     Row(
@@ -2259,6 +2311,18 @@ private fun LineRow(
                             val newEnd = adjustedValue.selection.end.coerceAtLeast(1)
                             if (newStart != adjustedValue.selection.start || newEnd != adjustedValue.selection.end) {
                                 adjustedValue = adjustedValue.copy(selection = TextRange(newStart, newEnd))
+                            }
+                        }
+
+                        if (isSymbolic && adjustedValue.composition == null && textFieldValue.composition == null) {
+                            val edit = WolframEditor.keyboardEdit(
+                                textFieldValue.text, textFieldValue.selection.start, textFieldValue.selection.end,
+                                adjustedValue.text, adjustedValue.selection.start, adjustedValue.selection.end,
+                                minOffset = if (lineNumber > 1) 1 else 0
+                            )
+                            if (edit != null) {
+                                adjustedValue = adjustedValue.copy(text = edit.text,
+                                    selection = TextRange(edit.start, edit.end), composition = null)
                             }
                         }
 
@@ -2348,7 +2412,7 @@ private fun LineRow(
                             filteredText
                         }
 
-                        if (actualText != line.expression) {
+                        if (actualText != (if (isSymbolic) lastSentExpression ?: line.expression else line.expression)) {
                             lastSentExpression = actualText
                             lastSentVersion++
                             onValueChange(actualText, lastSentVersion)
