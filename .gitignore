@@ -190,3 +190,16 @@ app/src/main/assets/*.md
 
 # Local todos
 todo.md
+
+# Axiom private signing material and local credential configuration
+*.p12
+*.pfx
+*.pkcs12
+*.key
+*.pem
+*.jks.b64
+*.p12.b64
+keystore.properties
+signing.properties
+.env
+.env.*

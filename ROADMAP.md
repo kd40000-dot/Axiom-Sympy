@@ -1,12 +1,12 @@
 # Axiom roadmap
 
-1. Import NerdCalci with history, rebrand and validate Android baseline.
-2. Embed Mathics3 via Chaquopy; validate host and Android kernel tests and dependencies.
-3. Add explicit symbolic notebook cells, per-notebook session lifecycle, diagnostics,
-   history and safe handling of imported content. Keep numerical notebooks intact.
-4. Add mathematical output rendering, structured input, autocomplete and documentation.
-5. Add cancellation, assumptions, plotting, linear algebra and mathematical physics.
-6. Establish permanent APK signing, provenance, dependency locks and release CI.
+Stable development checkpoint: alpha.10 (`checkpoint/alpha.10`), validated host/Android CI 47523425481.
 
-Scope: offline open-source CAS with Wolfram Language semantics where Mathics implements
-them. SymPy extensions only for verified gaps. No full Mathematica compatibility claimed.
+1. Production identity and permanent signing: isolated development ID, gated optimized release build, certificate verification, user-owned key and backup, physical-device validation and safe migration from debug alpha. **In progress.**
+2. Release infrastructure: reproducible dependency locking, supported Python runtime, dependency verification, static analysis, release provenance, licensing and ARM64/page-size compatibility.
+3. Preservation of scientific work: versioned notebook format, engine and stable cell IDs, CAS-aware backup/sync/restore/export, revision-safe transactional edits and execution.
+4. Predictable kernel behaviour: explicit lifecycle and history, cancellation/timeouts, typed bridge, process isolation and clear historical output semantics.
+5. Mathematical reliability: extensive ODE and symbolic regression tests with residual and condition checks, explicit supported/unsupported behavior, documented upstream patches.
+6. Expand mathematical capabilities only after these foundations are validated: DSolveValue, NDSolve, plotting, assumptions, symbolic linear algebra, vector calculus, tensors and structured input.
+
+Scope: offline open-source CAS with Wolfram Language semantics where Mathics implements them. SymPy extensions only for verified gaps. No full Mathematica compatibility claimed.

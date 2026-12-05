@@ -2,7 +2,7 @@
 # Keep the emulator alive long enough to collect evidence after native process death.
 set -uo pipefail
 
-target=io.github.kd40000_dot.axiom
+target="${AXIOM_TEST_APP_ID:-io.github.kd40000_dot.axiom.dev}"
 runner="$target.test/androidx.test.runner.AndroidJUnitRunner"
 package=com.vishaltelangre.nerdcalci.cas
 out=android-cas-diagnostics
