@@ -584,6 +584,11 @@ fun CalculatorScreen(
     val isScratchpad = scratchpadFileId != null && fileId == scratchpadFileId
     val currentFile = files.find { it.id == fileId }
     val isGlobalFile = currentFile?.isGlobal ?: ((currentFile?.id == globalFileId || fileId == globalFileId) && globalFileId != null)
+    val symbolicKeys by viewModel.symbolicNotebookKeys.collectAsState()
+    val runningSymbolic by viewModel.runningSymbolicFile.collectAsState()
+    val symbolicNotice by viewModel.symbolicNotice.collectAsState()
+    val isSymbolic = currentFile?.let { !it.isGlobal && it.syncId in symbolicKeys } == true
+    val isRunning = runningSymbolic == fileId
     val isLocked = currentFile?.isLocked ?: false
     val fileName = when {
         isScratchpad -> Constants.SCRATCHPAD_DISPLAY_NAME
@@ -722,6 +727,13 @@ fun CalculatorScreen(
         derivedStateOf { extractAllSuggestions(lines) }
     }
 
+    if (symbolicNotice != null) {
+        AlertDialog(onDismissRequest = viewModel::dismissSymbolicNotice,
+            title = { Text("Mathics evaluation failed") },
+            text = { Text(symbolicNotice.orEmpty()) },
+            confirmButton = { TextButton(onClick = viewModel::dismissSymbolicNotice) { Text("OK") } })
+    }
+
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
@@ -760,6 +772,9 @@ fun CalculatorScreen(
                                             modifier = Modifier.size(16.dp)
                                         )
                                     }
+                                }
+                                if (isSymbolic) {
+                                    Text(if (isRunning) "Mathics · Running…" else "Mathics · Wolfram Language", style = MaterialTheme.typography.labelSmall)
                                 }
                                 if (isScratchpad) {
                                     Text(
@@ -830,7 +845,10 @@ fun CalculatorScreen(
                                 }
                             }
                         } else {
-                            if (!isLocked) {
+                            if (isSymbolic) {
+                                TextButton(onClick = { viewModel.runSymbolicNotebook(context, fileId) }, enabled = !isLocked && runningSymbolic == null) { Text(if (isRunning) "Running" else "Run") }
+                            }
+                            if (!isLocked && !isRunning) {
                                 IconButton(
                                     onClick = { viewModel.undo(fileId, effectiveRationalMode) },
                                     enabled = canUndo
@@ -872,6 +890,14 @@ fun CalculatorScreen(
                                     .heightIn(max = screenHeight * 0.8f)
                                     .navigationBarsPadding()
                             ) {
+                                if (!isGlobalFile) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (isSymbolic) "Use NerdCalci calculator" else "Use Mathics (symbolic)") },
+                                        enabled = !isLocked && !isRunning && currentFile != null,
+                                        onClick = { showMenu = false; viewModel.setSymbolicMode(fileId, !isSymbolic) }
+                                    )
+                                    HorizontalDivider()
+                                }
                                 DropdownMenuItem(
                                     text = { Text("Help") },
                                     leadingIcon = {
@@ -1339,8 +1365,9 @@ fun CalculatorScreen(
                         line = line,
                         lineNumber = index + 1,
                         showLineNumbers = effectiveShowLineNumbers,
-                        showSuggestions = effectiveShowSuggestions,
-                        isLocked = isLocked,
+                        showSuggestions = effectiveShowSuggestions && !isSymbolic,
+                        isLocked = isLocked || isRunning,
+                        isSymbolic = isSymbolic,
                         precision = precision,
                         regionCode = regionCode,
                         editorFontSize = editorFontSize,
@@ -1687,7 +1714,8 @@ private fun LineRow(
     onTapLineNumber: () -> Unit,
     onLongPressLineNumber: () -> Unit,
     onTapRow: () -> Unit,
-    onPasteLines: (Int, String, List<String>, String) -> Unit
+    onPasteLines: (Int, String, List<String>, String) -> Unit,
+    isSymbolic: Boolean = false
 ) {
     // Add leading space for backspace detection trick (but not for first line)
     // This allows us to capture backspace even when TextField is at the start of original text
@@ -2382,7 +2410,7 @@ private fun LineRow(
                         lineHeight = (editorFontSize * 1.35f).sp
                     ),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
-                    visualTransformation = syntaxHighlightingTransformation,
+                    visualTransformation = if (isSymbolic) VisualTransformation.None else syntaxHighlightingTransformation,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
                     keyboardActions = KeyboardActions(onDone = {
                         if (!enterHandled) {
@@ -2501,7 +2529,7 @@ private fun LineRow(
                         Modifier.clickable {
                             if (line.result.isNotEmpty()) {
                                 // Copying always uses the standard rounded version without ellipsis
-                                onCopyResult(formatResult(line.result, precision, regionCode, groupingSeparatorEnabled, showEllipsis = false))
+                                onCopyResult(if (isSymbolic) line.result else formatResult(line.result, precision, regionCode, groupingSeparatorEnabled, showEllipsis = false))
                                 showCopiedTooltip = true
                             }
                         }
@@ -2535,7 +2563,7 @@ private fun LineRow(
                         )
                     }
                     Text(
-                        text = formatAnnotatedResult(
+                        text = if (isSymbolic) AnnotatedString(line.result) else formatAnnotatedResult(
                             line.result,
                             precision,
                             regionCode,

@@ -324,13 +324,8 @@ fun CalculatorNavHost(viewModel: CalculatorViewModel, navController: NavHostCont
                 autoOpenFileId = autoOpenFileId,
                 isAutoOpenReady = isAutoOpenReady,
                 suppressAutoOpenScratchpad = suppressHomeAutoOpenOnce,
-                showScratchpad = showScratchpad,
-                onSymbolicClick = { navController.navigate("symbolic") }
+                showScratchpad = showScratchpad
             )
-        }
-
-        composable("symbolic") {
-            com.vishaltelangre.nerdcalci.ui.cas.SymbolicScreen { navController.popBackStack() }
         }
 
         // Calculator Editor Screen

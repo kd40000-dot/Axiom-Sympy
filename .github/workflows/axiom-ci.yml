@@ -59,8 +59,8 @@ jobs:
           script: |
             adb install app/build/outputs/apk/debug/app-debug.apk
             adb install app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            adb shell am instrument -w -e class com.vishaltelangre.nerdcalci.cas.MathicsKernelTest io.github.kd40000_dot.axiom.test/androidx.test.runner.AndroidJUnitRunner | tee instrumentation.log
-            grep -q 'OK (1 test)' instrumentation.log
+            adb shell am instrument -w -e class com.vishaltelangre.nerdcalci.cas.MathicsKernelTest,com.vishaltelangre.nerdcalci.cas.SymbolicNotebookEvaluatorTest io.github.kd40000_dot.axiom.test/androidx.test.runner.AndroidJUnitRunner | tee instrumentation.log
+            grep -q 'OK (2 tests)' instrumentation.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

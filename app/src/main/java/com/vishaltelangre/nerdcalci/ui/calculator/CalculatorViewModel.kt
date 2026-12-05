@@ -185,6 +185,86 @@ class CalculatorViewModel(
     val showScratchpad: StateFlow<Boolean> = _showScratchpad
 
     // Mutex to ensure atomic recalculation cycles per fileId
+    // Store local notebook mode by stable sync identity, not transient Room row ID.
+    private val _symbolicNotebookKeys = MutableStateFlow(
+        prefs?.getStringSet("axiom.symbolicNotebooks", emptySet())?.toSet().orEmpty()
+    )
+    val symbolicNotebookKeys: StateFlow<Set<String>> = _symbolicNotebookKeys.asStateFlow()
+    private val _runningSymbolicFile = MutableStateFlow<Long?>(null)
+    val runningSymbolicFile: StateFlow<Long?> = _runningSymbolicFile.asStateFlow()
+    private val _symbolicNotice = MutableStateFlow<String?>(null)
+    val symbolicNotice: StateFlow<String?> = _symbolicNotice.asStateFlow()
+
+    private fun isSymbolic(file: FileEntity?): Boolean =
+        file != null && !file.isGlobal && file.syncId in _symbolicNotebookKeys.value
+
+    private suspend fun isSymbolic(fileId: Long): Boolean = isSymbolic(dao.getFileById(fileId))
+
+    private fun storeSymbolicMode(file: FileEntity, enabled: Boolean) {
+        val next = if (enabled) _symbolicNotebookKeys.value + file.syncId
+            else _symbolicNotebookKeys.value - file.syncId
+        _symbolicNotebookKeys.value = next
+        prefs?.edit()?.putStringSet("axiom.symbolicNotebooks", next)?.apply()
+    }
+
+    fun setSymbolicMode(fileId: Long, enabled: Boolean) {
+        viewModelScope.launch(ioDispatcher) {
+            calculationMutex.withLock {
+                val file = dao.getFileById(fileId) ?: return@withLock
+                if (file.isGlobal || file.isLocked || isSymbolic(file) == enabled) return@withLock
+                storeSymbolicMode(file, enabled)
+                val lines = dao.getLinesForFileSync(fileId)
+                val updated = if (enabled) lines.map { it.copy(result = "") }
+                    else MathEngine.calculate(lines, createFileContextLoader(fileId), 
+                        rationalMode = _rationalMode.value, dateFormat = getResolvedDateFormat())
+                dao.updateLines(fileId, updated.map { it.copy(version = it.version + 1) }, updateTimestamp = false)
+            }
+        }
+    }
+
+    // Ordinary editing never executes Wolfram code. Invalidate affected results instead.
+    private suspend fun calculateNotebook(
+        lines: List<LineEntity>, loader: FileContextLoader?, rationalMode: Boolean,
+        dateFormat: String
+    ): List<LineEntity> =
+        if (lines.firstOrNull()?.let { isSymbolic(it.fileId) } == true)
+            lines.map { it.copy(result = "") }
+        else MathEngine.calculate(lines, loader, rationalMode = rationalMode, dateFormat = dateFormat)
+
+    private suspend fun calculateNotebookFrom(
+        allLines: List<LineEntity>, changedIndex: Int, loader: FileContextLoader?,
+        rationalMode: Boolean, dateFormat: String
+    ): List<LineEntity> =
+        if (allLines.firstOrNull()?.let { isSymbolic(it.fileId) } == true)
+            allLines.drop(changedIndex).map { it.copy(result = "") }
+        else MathEngine.calculateFrom(allLines, changedIndex, loader,
+            rationalMode = rationalMode, dateFormat = dateFormat)
+
+    fun runSymbolicNotebook(context: Context, fileId: Long) {
+        if (!_runningSymbolicFile.compareAndSet(null, fileId)) return
+        _symbolicNotice.value = null
+        viewModelScope.launch(ioDispatcher) {
+            try {
+                calculationMutex.withLock {
+                    if (!isSymbolic(fileId) || isFileLocked(fileId)) return@withLock
+                    val lines = dao.getLinesForFileSync(fileId)
+                    val kernel = com.vishaltelangre.nerdcalci.cas.MathicsKernel(context.applicationContext)
+                    val results = com.vishaltelangre.nerdcalci.cas.SymbolicNotebookEvaluator.evaluate(lines, kernel::evaluate)
+                    dao.updateLines(fileId, results.map { it.copy(version = it.version + 1) }, updateTimestamp = false)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Symbolic notebook evaluation failed", e)
+                _symbolicNotice.value = e.message ?: "Mathics could not run the notebook"
+            } finally {
+                _runningSymbolicFile.value = null
+            }
+        }
+    }
+
+    fun dismissSymbolicNotice() { _symbolicNotice.value = null }
+
     private val calculationMutex = Mutex()
 
     private val _restoreProgress = MutableStateFlow(RestoreProgressState())
@@ -302,6 +382,7 @@ class CalculatorViewModel(
                 } else {
                     dao.getFileByName(fileName)
                 } ?: return null
+                if (isSymbolic(file)) return null
                 val lines = dao.getLinesForFileSync(file.id)
                 val context = MathEngine.buildVariableState(lines, this, loadingStack, rationalMode = rationalMode, dateFormat = dateFormat)
                 cache[fileName] = context
@@ -347,6 +428,7 @@ class CalculatorViewModel(
         } else {
             dao.getFileByName(fileName)
         } ?: return emptySet()
+        if (isSymbolic(file)) return emptySet()
         val lines = dao.getLinesForFileSync(file.id)
         val effectiveRationalMode = _rationalMode.value
         val context = try {
@@ -932,7 +1014,7 @@ class CalculatorViewModel(
         val allLines = dao.getLinesForFileSync(fileId)
         val effectiveRationalMode = rationalMode ?: _rationalMode.value
         val effectiveDateFormat = getResolvedDateFormat()
-        val calculatedLines = MathEngine.calculate(
+        val calculatedLines = calculateNotebook(
             allLines, 
             createFileContextLoader(fileId, effectiveRationalMode, effectiveDateFormat), 
             rationalMode = effectiveRationalMode,
@@ -956,10 +1038,11 @@ class CalculatorViewModel(
     fun recalculateFile(fileId: Long, rationalMode: Boolean? = null) {
         viewModelScope.launch(ioDispatcher) {
             calculationMutex.withLock {
+                if (isSymbolic(fileId)) return@withLock
                 val allLines = dao.getLinesForFileSync(fileId)
                 val effectiveRationalMode = rationalMode ?: _rationalMode.value
                 val effectiveDateFormat = getResolvedDateFormat()
-                val calculatedLines = MathEngine.calculate(
+                val calculatedLines = calculateNotebook(
                     allLines, 
                     createFileContextLoader(fileId, effectiveRationalMode, effectiveDateFormat), 
                     rationalMode = effectiveRationalMode,
@@ -1005,7 +1088,7 @@ class CalculatorViewModel(
             // state from the preceding lines without re-evaluating them.
             val effectiveRationalMode = rationalMode ?: _rationalMode.value
             val effectiveDateFormat = getResolvedDateFormat()
-            val affectedLines = MathEngine.calculateFrom(
+            val affectedLines = calculateNotebookFrom(
                 allLines, 
                 changedIndex, 
                 createFileContextLoader(updatedLine.fileId, effectiveRationalMode, effectiveDateFormat), 
@@ -1042,6 +1125,7 @@ class CalculatorViewModel(
     fun createNewFile(context: Context, onCreated: (Long) -> Unit = {}) {
         viewModelScope.launch(ioDispatcher) {
             val fileId = dao.createNewFile("Untitled", System.currentTimeMillis())
+            dao.getFileById(fileId)?.let { storeSymbolicMode(it, true) }
             if (SyncManager.isSyncActive(context)) {
                 syncFiles(context)
             }
@@ -1053,6 +1137,7 @@ class CalculatorViewModel(
         viewModelScope.launch(ioDispatcher) {
             val fileId = dao.duplicateFile(sourceFileId, System.currentTimeMillis())
             if (fileId != null) {
+                if (isSymbolic(sourceFileId)) dao.getFileById(fileId)?.let { storeSymbolicMode(it, true) }
                 if (SyncManager.isSyncActive(context)) {
                     syncFiles(context)
                 }
@@ -1086,7 +1171,7 @@ class CalculatorViewModel(
                 // Recalculate everything from the new line downward
                 val effectiveRationalMode = rationalMode ?: _rationalMode.value
                 val effectiveDateFormat = getResolvedDateFormat()
-                val affectedLines = MathEngine.calculateFrom(
+                val affectedLines = calculateNotebookFrom(
                     updatedAllLines, 
                     insertIndex, 
                     createFileContextLoader(fileId, effectiveRationalMode, effectiveDateFormat), 
@@ -1143,7 +1228,7 @@ class CalculatorViewModel(
                 val splitIndexInList = updatedAllLines.indexOfFirst { it.id == line.id }.coerceAtLeast(0)
                 val effectiveRationalMode = rationalMode ?: _rationalMode.value
                 val effectiveDateFormat = getResolvedDateFormat()
-                val affectedLines = MathEngine.calculateFrom(
+                val affectedLines = calculateNotebookFrom(
                     updatedAllLines, 
                     splitIndexInList, 
                     createFileContextLoader(fileId, effectiveRationalMode, effectiveDateFormat), 
@@ -1219,7 +1304,7 @@ class CalculatorViewModel(
                 val startIndex   = updatedLines.indexOfFirst { it.id == line.id }.coerceAtLeast(0)
                 val effectiveRationalMode = rationalMode ?: _rationalMode.value
                 val effectiveDateFormat   = getResolvedDateFormat()
-                val affected = MathEngine.calculateFrom(
+                val affected = calculateNotebookFrom(
                     updatedLines, startIndex,
                     createFileContextLoader(fileId, effectiveRationalMode, effectiveDateFormat),
                     rationalMode = effectiveRationalMode,
@@ -1263,7 +1348,7 @@ class CalculatorViewModel(
                 val mergedIndex = updatedLines.indexOfFirst { it.id == prevLine.id }.coerceAtLeast(0)
                 val effectiveRationalMode = rationalMode ?: _rationalMode.value
                 val effectiveDateFormat = getResolvedDateFormat()
-                val affectedLines = MathEngine.calculateFrom(
+                val affectedLines = calculateNotebookFrom(
                     updatedLines, 
                     mergedIndex, 
                     createFileContextLoader(fileId, effectiveRationalMode, effectiveDateFormat), 
@@ -1298,7 +1383,7 @@ class CalculatorViewModel(
                 if (deletedIndex in updatedLines.indices) {
                     val effectiveRationalMode = rationalMode ?: _rationalMode.value
                     val effectiveDateFormat = getResolvedDateFormat()
-                    val affectedLines = MathEngine.calculateFrom(
+                    val affectedLines = calculateNotebookFrom(
                         updatedLines, 
                         deletedIndex, 
                         createFileContextLoader(line.fileId, effectiveRationalMode, effectiveDateFormat), 
@@ -1340,7 +1425,7 @@ class CalculatorViewModel(
                 if (minDeletedIndex in updatedLines.indices) {
                     val effectiveRationalMode = rationalMode ?: _rationalMode.value
                     val effectiveDateFormat = getResolvedDateFormat()
-                    val affectedLines = MathEngine.calculateFrom(
+                    val affectedLines = calculateNotebookFrom(
                         updatedLines, 
                         minDeletedIndex, 
                         createFileContextLoader(fileId, effectiveRationalMode, effectiveDateFormat), 

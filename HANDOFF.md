@@ -31,3 +31,7 @@ Local Android build prerequisite (Python 3.10, from repository root):
 
 If Gradle clean is run, regenerate the wheel afterward. Inspect next CI before
 claiming an APK is ready. Do not claim permanent signing for debug artifacts.
+
+## Native notebook integration
+First verified build 47485772260 (commit 4c67735): host, Android unit and emulator smoke tests passed; debug APK artifact 15918537367.
+User requested native notebook interface, not separate CAS screen. Removed CAS home entry and route, reused CalculatorScreen and LineEntity storage. New normal notebooks default to symbolic mode; existing notebooks retain calculator mode until switched in editor menu. Per-notebook engine mode stored locally by stable syncId, not yet portable through backup/sync. Explicit Run evaluates lines in order using fresh Mathics session, stores plain-text output and diagnostics in original result column. No automatic execution on typing, opening or import; edited line and downstream results invalidated. Numeric notebooks retain original engine. Wolfram syntax highlighting/autocomplete and structured rendering are pending; original numeric suggestions/transform disabled in symbolic rows. Added Android notebook evaluator smoke test. Build and UI validation pending; signing still debug.
