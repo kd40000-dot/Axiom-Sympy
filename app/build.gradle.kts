@@ -5,17 +5,22 @@ plugins {
     id("com.chaquo.python")
 }
 
+val axiomChannel = providers.gradleProperty("axiomChannel").orElse("production").get()
+require(axiomChannel in setOf("development", "production")) { "Invalid Axiom channel" }
+val developmentChannel = axiomChannel == "development"
+
 android {
     namespace = "com.vishaltelangre.nerdcalci"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "io.github.kd40000_dot.axiom"
+        applicationId = if (developmentChannel) "io.github.kd40000_dot.axiom.dev" else "io.github.kd40000_dot.axiom"
+        manifestPlaceholders["axiomAppLabel"] = if (developmentChannel) "Axiom Dev" else "Axiom"
         minSdk = 24
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.1.0-alpha.11"
+        versionCode = 12
+        versionName = "0.1.0-alpha.12"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -56,8 +61,9 @@ android {
     testBuildType = providers.gradleProperty("axiomTestBuildType").orElse("debug").get()
     buildTypes {
         debug {
-            applicationIdSuffix = ".dev"
-            versionNameSuffix = "-dev"
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+            manifestPlaceholders["axiomAppLabel"] = if (developmentChannel) "Axiom Dev Debug" else "Axiom Debug"
         }
         release {
             isMinifyEnabled = true
@@ -128,6 +134,8 @@ dependencies {
     implementation(libs.json)
     testImplementation("io.mockk:mockk:1.13.8")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.3")
+    // Required by AndroidX tracing when the release instrumentation APK is shrunk.
+    androidTestImplementation("com.google.errorprone:error_prone_annotations:2.36.0")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))

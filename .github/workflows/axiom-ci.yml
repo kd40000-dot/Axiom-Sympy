@@ -5,10 +5,11 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
-      sign_release:
-        description: Sign a validated release APK using the protected production environment
-        type: boolean
-        default: false
+      channel:
+        description: Signing channel (none validates only)
+        type: choice
+        options: [none, development, production]
+        default: none
 permissions:
   contents: read
 concurrency:
@@ -60,7 +61,7 @@ jobs:
       - name: Prepare pure-Python dependency wheel
         run: python -m pip wheel --no-deps --wheel-dir app/build/mathics-wheelhouse stopit==1.1.2
       - name: Android unit tests and APKs
-        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest -PaxiomChannel=development --stacktrace
       - name: Record generated Room schema
         if: always()
         run: |
@@ -118,7 +119,13 @@ jobs:
   release-candidate:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: [host-kernel, android]
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [development, production]
     runs-on: ubuntu-latest
+    env:
+      AXIOM_CHANNEL: ${{ matrix.channel }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -135,7 +142,7 @@ jobs:
       - name: Build unsigned optimized release and release tests
         run: |
           python -m pip wheel --no-deps --wheel-dir app/build/mathics-wheelhouse stopit==1.1.2
-          ./gradlew :app:assembleRelease :app:assembleReleaseAndroidTest -PaxiomTestBuildType=release --stacktrace
+          ./gradlew :app:assembleRelease :app:assembleReleaseAndroidTest -PaxiomTestBuildType=release -PaxiomChannel="$AXIOM_CHANNEL" --stacktrace
       - name: Prepare disposable test signatures
         run: |
           set -euo pipefail
@@ -164,24 +171,25 @@ jobs:
           script: |
             adb install smoke/app.apk
             adb install smoke/test.apk
-            AXIOM_TEST_APP_ID=io.github.kd40000_dot.axiom bash scripts/android-cas-regression.sh
+            if [[ "$AXIOM_CHANNEL" == development ]]; then export AXIOM_TEST_APP_ID=io.github.kd40000_dot.axiom.dev; else export AXIOM_TEST_APP_ID=io.github.kd40000_dot.axiom; fi
+            bash scripts/android-cas-regression.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: release-cas-diagnostics
+          name: release-cas-diagnostics-${{ matrix.channel }}
           path: android-cas-diagnostics/
       - name: Record validated unsigned candidate digest
         run: cd candidate && sha256sum axiom-release-unsigned.apk > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: axiom-release-unsigned
+          name: axiom-${{ matrix.channel }}-unsigned
           path: candidate/
           if-no-files-found: error
-  sign-production:
-    if: github.event_name == 'workflow_dispatch' && inputs.sign_release && github.ref == 'refs/heads/main'
+  sign-development:
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && vars.AXIOM_DEVELOPMENT_SIGNING_ENABLED == 'true') || (github.event_name == 'workflow_dispatch' && inputs.channel == 'development'))
     needs: [release-candidate, validated-debug]
     runs-on: ubuntu-latest
-    environment: production-signing
+    environment: axiom-development
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -189,30 +197,71 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: axiom-release-unsigned
+          name: axiom-development-unsigned
           path: candidate
-      - name: Verify and sign tested APK
+      - name: Verify and sign tested development APK
         env:
-          AXIOM_KEYSTORE_B64: ${{ secrets.AXIOM_KEYSTORE_B64 }}
-          AXIOM_KEYSTORE_PASSWORD: ${{ secrets.AXIOM_KEYSTORE_PASSWORD }}
-          AXIOM_KEY_ALIAS: ${{ secrets.AXIOM_KEY_ALIAS }}
-          AXIOM_KEY_PASSWORD: ${{ secrets.AXIOM_KEY_PASSWORD }}
-          AXIOM_CERT_SHA256: ${{ vars.AXIOM_CERT_SHA256 }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          CERT_SHA256: ${{ vars.CERT_SHA256 }}
         run: |
           set -euo pipefail
           umask 077
-          for name in AXIOM_KEYSTORE_B64 AXIOM_KEYSTORE_PASSWORD AXIOM_KEY_ALIAS AXIOM_KEY_PASSWORD AXIOM_CERT_SHA256; do
-            test -n "${!name:-}" || { echo "::error::Missing production signing setting $name"; exit 1; }
+          for name in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD CERT_SHA256; do
+            test -n "${!name:-}" || { echo "::error::Missing signing setting $name"; exit 1; }
           done
           work="$(mktemp -d "$RUNNER_TEMP/axiom-sign.XXXXXXXX")"
           trap 'rm -rf "$work"' EXIT
-          printf "%s" "$AXIOM_KEYSTORE_B64" | base64 --decode > "$work/axiom.p12"
-          unset AXIOM_KEYSTORE_B64
+          printf "%s" "$KEYSTORE_BASE64" | base64 --decode > "$work/axiom.p12"
+          unset KEYSTORE_BASE64
           (cd candidate && sha256sum --check SHA256SUMS)
           mkdir -p signed
-          AXIOM_KEYSTORE="$work/axiom.p12" bash scripts/sign-release.sh candidate/axiom-release-unsigned.apk signed/axiom-release.apk
+          KEYSTORE_PATH="$work/axiom.p12" bash scripts/sign-release.sh development candidate/axiom-release-unsigned.apk signed/axiom-development.apk
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: axiom-development-signed
+          path: signed/
+          if-no-files-found: error
+
+  sign-production:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.channel == 'production'
+    needs: [release-candidate, validated-debug]
+    runs-on: ubuntu-latest
+    environment: axiom-production
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: axiom-production-unsigned
+          path: candidate
+      - name: Verify and sign tested production APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          CERT_SHA256: ${{ vars.CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          for name in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD CERT_SHA256; do
+            test -n "${!name:-}" || { echo "::error::Missing signing setting $name"; exit 1; }
+          done
+          work="$(mktemp -d "$RUNNER_TEMP/axiom-sign.XXXXXXXX")"
+          trap 'rm -rf "$work"' EXIT
+          printf "%s" "$KEYSTORE_BASE64" | base64 --decode > "$work/axiom.p12"
+          unset KEYSTORE_BASE64
+          (cd candidate && sha256sum --check SHA256SUMS)
+          mkdir -p signed
+          KEYSTORE_PATH="$work/axiom.p12" bash scripts/sign-release.sh production candidate/axiom-release-unsigned.apk signed/axiom-production.apk
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: axiom-production-signed
           path: signed/
           if-no-files-found: error
+

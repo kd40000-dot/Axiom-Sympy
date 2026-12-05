@@ -2,7 +2,7 @@
 
 Stable development checkpoint: alpha.10 (`checkpoint/alpha.10`), validated host/Android CI 47523425481.
 
-1. Production identity and permanent signing: isolated development ID, gated optimized release build, certificate verification, user-owned key and backup, physical-device validation and safe migration from debug alpha. **In progress.**
+1. Production identity and permanent signing: Noesis-style independent development/production keys, isolated debug IDs, gated optimized release builds, certificate verification, user-owned key and backup, physical-device validation and safe migration from debug alpha. **In progress.**
 2. Release infrastructure: reproducible dependency locking, supported Python runtime, dependency verification, static analysis, release provenance, licensing and ARM64/page-size compatibility.
 3. Preservation of scientific work: versioned notebook format, engine and stable cell IDs, CAS-aware backup/sync/restore/export, revision-safe transactional edits and execution.
 4. Predictable kernel behaviour: explicit lifecycle and history, cancellation/timeouts, typed bridge, process isolation and clear historical output semantics.

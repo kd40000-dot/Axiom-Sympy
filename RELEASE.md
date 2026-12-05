@@ -1,49 +1,50 @@
-# Axiom release engineering
+# Axiom signing and channels
 
-The tested alpha.10 source is preserved at `checkpoint/alpha.10` (commit `9c4396b6a708d5aa0d60219a2df3afc3cd0d53a0`). It is a debug-signed development checkpoint, not a production-signed release.
+Follow the Noesis owner-controlled two-key convention. Use \`-PaxiomChannel=production\` or \`-PaxiomChannel=development\` (production default).
 
-## Application identities
+| Channel | Release application ID | Local debug application ID |
+|---|---|---|
+| Production | io.github.kd40000_dot.axiom | io.github.kd40000_dot.axiom.debug |
+| Development | io.github.kd40000_dot.axiom.dev | io.github.kd40000_dot.axiom.dev.debug |
 
-- Production: `io.github.kd40000_dot.axiom` (permanent key).
-- Development: `io.github.kd40000_dot.axiom.dev` (debug key; install alongside production).
+Both release channels are optimized and use distinct permanent keys. Debug keys are test-only. Never use a debug APK as an upgrade for a permanently signed installation.
 
-The old alpha used the production package ID with a debug certificate. Android normally rejects updating it using the new production certificate. **Do not uninstall the old build until you have exported and independently checked your notebooks.** Existing export/backup support does not yet preserve the complete CAS notebook state, including engine metadata and outputs. Preserve important results separately. The development build can be installed alongside the old alpha for testing. A root-assisted full data migration is not part of this release workflow.
+Alpha.10 is preserved at checkpoint/alpha.10 (9c4396b). Alpha.10 used the production ID with a debug certificate; alpha.11 debug used the development ID with a debug certificate. Both will conflict with the corresponding permanent signed release. **Do not uninstall either until notebook backups and migration are verified.** Existing export does not preserve all symbolic results and engine metadata.
 
-## Generate the permanent key on your own machine
+## Owner-controlled keys
 
-Use a strong unique password stored in a password manager. The private key is never needed in chat or source control. PKCS12 uses the same store and key password.
-
+On your trusted computer, create the directory (like Noesis):
 ```bash
-install -d -m 700 "$HOME/.local/share/axiom-signing"
+install -d -m 700 ~/.local/share/axiom/signing
 umask 077
-keytool -genkeypair -v \
-  -keystore "$HOME/.local/share/axiom-signing/axiom-release.p12" \
-  -storetype PKCS12 -alias axiom -keyalg RSA -keysize 3072 \
-  -validity 15000 -dname "CN=Axiom Release"
-keytool -list -v -keystore "$HOME/.local/share/axiom-signing/axiom-release.p12" -alias axiom
+cd ~/.local/share/axiom/signing
+keytool -genkeypair -v -keystore axiom-dev.p12 -storetype PKCS12 -alias axiom-dev -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=Axiom Development"
+keytool -genkeypair -v -keystore axiom-production.p12 -storetype PKCS12 -alias axiom-production -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=Axiom Production"
+keytool -list -v -keystore axiom-dev.p12 -alias axiom-dev
+keytool -list -v -keystore axiom-production.p12 -alias axiom-production
 ```
 
-Record the public SHA256 certificate fingerprint. Back up the encrypted keystore to two independent offline locations, and verify that each can be opened with `keytool -list`. Keep the password separately. Never overwrite an existing key.
+Use distinct strong passwords and the same password for key/store within each PKCS12. Record both public SHA-256 fingerprints; they must differ. Back up both encrypted keystores independently offline and retain passwords securely. Never commit keystores or paste secrets in chat.
 
-## CI validation and signing
+## GitHub environments
 
-Normal CI validates the host kernel and debug Android tests; the validated-debug job promotes an artifact only after both pass. Main also builds an unsigned optimized release and runs the same Android CAS regression suite on it with a disposable test certificate. No permanent key is available to these jobs. The exact unsigned artifact and SHA256SUMS are retained after successful validation.
+Create `axiom-development` and `axiom-production` in Settings → Environments, restrict deployments to main, and require production reviewer approval where available. In **each** environment use the exact same names as Noesis:
 
-Preferred maximum-security option: download `axiom-release-unsigned`, verify SHA256SUMS, and sign locally with `scripts/sign-release.sh`. Supply `AXIOM_KEYSTORE`, `AXIOM_KEY_ALIAS`, `AXIOM_CERT_SHA256` and the two passwords as environment variables (read passwords silently; do not put them on command lines). Set ANDROID_HOME or APKSIGNER. The script refuses already-signed APKs, verifies package ID and expected signer fingerprint and emits an APK checksum.
+| Secret | Value |
+|---|---|
+| KEYSTORE_BASE64 | Base64 of the corresponding .p12 file |
+| STORE_PASSWORD | corresponding store password |
+| KEY_ALIAS | axiom-dev or axiom-production |
+| KEY_PASSWORD | same as corresponding store password |
 
-Optional automated signing: create the GitHub environment `production-signing` in Settings → Environments. Restrict deployments to main, require reviewer approval where available, and review the exact workflow commit before authorizing. Add environment secrets:
+Environment variable (not secret): CERT_SHA256 = corresponding public fingerprint. Encode locally via `base64 -w0 axiom-dev.p12` and the equivalent production file, or pipe straight into gh secret set. Base64 is not encryption.
 
-- `AXIOM_KEYSTORE_B64`: base64-encoded keystore bytes (not a password).
-- `AXIOM_KEYSTORE_PASSWORD`: keystore password.
-- `AXIOM_KEY_ALIAS`: `axiom`.
-- `AXIOM_KEY_PASSWORD`: same as keystore password for PKCS12.
+For automatic development signing, create **repository variable** AXIOM_DEVELOPMENT_SIGNING_ENABLED=true after configuring the development environment. This explicit opt-in keeps ordinary CI green before key provisioning. No production key is used automatically. Manual dispatch: Actions → Axiom CI → Run workflow → main → channel development or production (none only validates).
 
-Add environment **variable** `AXIOM_CERT_SHA256`: public SHA-256 certificate fingerprint from keytool (colons accepted). Never use repository variables for passwords or the key.
+## Release pipeline
 
-On Linux, obtain the encoded keystore without creating a plaintext file using `base64 -w0 "$HOME/.local/share/axiom-signing/axiom-release.p12"` in a private terminal, or pipe directly to `gh secret set AXIOM_KEYSTORE_B64 --env production-signing -R kd40000-dot/Axiom-Sympy` if GitHub CLI is configured. Do not send this value to the chat. The environment is not configured by the connector.
+Host and debug Android tests gate optimized release builds for both channels. Release CAS instrumentation uses a disposable signature; the validated unsigned APK is uploaded with a checksum. The separate signing job verifies the checksum and package ID, signs with the appropriate environment's key, verifies the pinned certificate and produces an APK, certificate report and checksum. Secrets are only exposed to signing, never to dependency installation or Gradle. No automatic public GitHub release is enabled yet: the signed artifact is the delivery mechanism until migration and release history safeguards are ready. Download axiom-development-signed or axiom-production-signed, not unsigned candidates or debug builds.
 
-In Actions → Axiom CI → Run workflow, choose main and check `sign_release`. Signing is an explicit manual operation gated on all validation jobs. Only the signing step receives secrets. It uses apksigner on the tested unsigned bytes, verifies the expected certificate fingerprint, and uploads `axiom-production-signed` with checksum and certificate report. It does not publish an automatic public release. Download and validate on a physical device before publishing. Release tags should point to the exact tested source revision. Do not change the production application ID or signing key between releases.
+For local signing, download a validated unsigned artifact and verify its SHA256SUMS. Set KEYSTORE_PATH, KEY_ALIAS, CERT_SHA256, STORE_PASSWORD, KEY_PASSWORD in the local environment, reading passwords silently, and run `bash scripts/sign-release.sh development unsigned.apk axiom-dev.apk` (or production). Set ANDROID_HOME/APKSIGNER. No public fallback key.
 
-## Remaining gates
-
-The first production signature, release-mode regression, ARM64 physical-device validation, notebook migration, dependency locks, supported Python runtime, 16 KB page compatibility and release license inventory still need verification. A successful debug build is not sufficient for a production claim.
+The first permanent signature, release-mode regression, physical ARM64 testing, migration, supported Python runtime and reproducible-build gates remain pending. No keys are generated by CI or the assistant.
