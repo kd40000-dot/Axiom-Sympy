@@ -23,11 +23,11 @@ class Kernel:
     def __init__(self):
         self.reset()
 
-    def evaluate(self, expression):
+    def evaluate(self, expression, include_latex=True):
         # Mathics supports several output formats from the same evaluated
         # expression. This retains In/Out history and never runs the input twice.
         result = self.session.evaluate_as_in_cli(
-            expression, form={"text": "text", "latex": "latex"}
+            expression, form={"text": "text", "latex": "latex"} if include_latex else "text"
         )
         data = result.get_data()
         output = data["result"]

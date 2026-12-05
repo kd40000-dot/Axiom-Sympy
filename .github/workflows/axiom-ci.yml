@@ -50,10 +50,6 @@ jobs:
         with:
           name: android-test-results
           path: app/build/reports/tests/testDebugUnitTest/
-      - uses: actions/upload-artifact@v4
-        with:
-          name: axiom-debug
-          path: app/build/outputs/apk/debug/*.apk
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -67,11 +63,18 @@ jobs:
           script: |
             adb install app/build/outputs/apk/debug/app-debug.apk
             adb install app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            adb shell am instrument -w -e class com.vishaltelangre.nerdcalci.cas.MathicsKernelTest,com.vishaltelangre.nerdcalci.cas.SymbolicNotebookEvaluatorTest,com.vishaltelangre.nerdcalci.cas.SymbolicLatexOutputTest io.github.kd40000_dot.axiom.test/androidx.test.runner.AndroidJUnitRunner | tee instrumentation.log
-            grep -q 'OK (5 tests)' instrumentation.log
-            adb logcat -d -s AxiomTiming:I AxiomRegression:I AxiomKernel:D AxiomLatex:W
+            bash scripts/android-cas-regression.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: mathics-instrumentation
           path: instrumentation.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-cas-diagnostics
+          path: android-cas-diagnostics/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: axiom-debug
+          path: app/build/outputs/apk/debug/*.apk

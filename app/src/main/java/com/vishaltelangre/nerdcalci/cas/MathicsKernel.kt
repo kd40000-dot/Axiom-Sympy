@@ -20,12 +20,17 @@ class MathicsKernel(context: Context) {
         Python.getInstance().getModule("axiom_kernel").callAttr("Kernel")
     }
 
+    fun evaluate(expression: String): JSONObject = evaluateFormatted(expression, true)
+
+    /** Diagnostic entry point: use the original text-only Mathics evaluation. */
+    fun evaluateText(expression: String): JSONObject = evaluateFormatted(expression, false)
+
     @Synchronized
-    fun evaluate(expression: String): JSONObject {
+    private fun evaluateFormatted(expression: String, includeLatex: Boolean): JSONObject {
         val started = SystemClock.elapsedRealtime()
-        Log.d("AxiomKernel", "Evaluation started (input length=${expression.length})")
+        Log.d("AxiomKernel", "Evaluation started (input length=${expression.length}, latex=$includeLatex)")
         try {
-            return JSONObject(session.callAttr("evaluate", expression).toString()).also {
+            return JSONObject(session.callAttr("evaluate", expression, includeLatex).toString()).also {
                 Log.d("AxiomKernel", "Evaluation completed in ${SystemClock.elapsedRealtime() - started} ms (output length=${it.optString("result").length}, latex length=${it.optString("latex").length})")
             }
         } catch (e: Exception) {
