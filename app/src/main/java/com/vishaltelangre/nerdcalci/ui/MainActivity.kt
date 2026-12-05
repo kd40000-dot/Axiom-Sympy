@@ -50,14 +50,11 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import androidx.room.Room
 import com.vishaltelangre.nerdcalci.core.Constants
 import com.vishaltelangre.nerdcalci.data.backup.AutoBackupScheduler
 import com.vishaltelangre.nerdcalci.data.backup.BackupFileInfo
 import com.vishaltelangre.nerdcalci.data.backup.BackupLocationMode
 import com.vishaltelangre.nerdcalci.data.backup.BackupManager
-import com.vishaltelangre.nerdcalci.data.local.AppDatabase
-import com.vishaltelangre.nerdcalci.data.local.DatabaseMigrations
 import com.vishaltelangre.nerdcalci.ui.calculator.CalculatorScreen
 import com.vishaltelangre.nerdcalci.ui.calculator.HomeUiEvent
 import com.vishaltelangre.nerdcalci.ui.calculator.CalculatorViewModel
@@ -94,12 +91,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        val db = Room.databaseBuilder(
-            applicationContext,
-            AppDatabase::class.java, Constants.DATABASE_NAME
-        )
-            .addMigrations(*DatabaseMigrations.ALL_MIGRATIONS)
-            .build()
+        val db = com.vishaltelangre.nerdcalci.data.local.NotebookDatabase.get(applicationContext)
 
         val prefs = getSharedPreferences(BackupManager.PREFS_NAME, MODE_PRIVATE)
         AutoBackupScheduler.sync(applicationContext, prefs)

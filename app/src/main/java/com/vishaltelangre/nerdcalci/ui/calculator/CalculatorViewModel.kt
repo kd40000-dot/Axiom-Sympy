@@ -23,7 +23,6 @@ import com.vishaltelangre.nerdcalci.data.backup.BackupManager
 import com.vishaltelangre.nerdcalci.data.backup.ConflictResolution
 import com.vishaltelangre.nerdcalci.data.backup.RestoreResult
 import com.vishaltelangre.nerdcalci.data.local.CalculatorDao
-import com.vishaltelangre.nerdcalci.data.local.NotebookModeStore
 import com.vishaltelangre.nerdcalci.data.local.entities.FileEntity
 import com.vishaltelangre.nerdcalci.data.local.entities.LineEntity
 import com.vishaltelangre.nerdcalci.data.local.entities.FileSortCriteria
@@ -187,11 +186,7 @@ class CalculatorViewModel(
     val showScratchpad: StateFlow<Boolean> = _showScratchpad
 
     // Mutex to ensure atomic recalculation cycles per fileId
-    // Store local notebook mode by stable sync identity, not transient Room row ID.
-    private val _symbolicNotebookKeys = MutableStateFlow(
-        NotebookModeStore.read(prefs)
-    )
-    val symbolicNotebookKeys: StateFlow<Set<String>> = _symbolicNotebookKeys.asStateFlow()
+    val symbolicNotebookKeys: Flow<Set<String>> = dao.observeSymbolicNotebookKeys().map { it.toSet() }
     private val symbolicSessions = com.vishaltelangre.nerdcalci.cas.SymbolicNotebookSessions()
     private val _runningSymbolicFile = MutableStateFlow<Long?>(null)
     val runningSymbolicFile: StateFlow<Long?> = _runningSymbolicFile.asStateFlow()
@@ -199,14 +194,9 @@ class CalculatorViewModel(
     val symbolicNotice: StateFlow<String?> = _symbolicNotice.asStateFlow()
 
     private fun isSymbolic(file: FileEntity?): Boolean =
-        file != null && !file.isGlobal && file.syncId in _symbolicNotebookKeys.value
+        file != null && !file.isGlobal && file.isSymbolic
 
     private suspend fun isSymbolic(fileId: Long): Boolean = isSymbolic(dao.getFileById(fileId))
-
-    private fun storeSymbolicMode(file: FileEntity, enabled: Boolean) {
-        _symbolicNotebookKeys.value = if (prefs != null) NotebookModeStore.set(prefs, file.syncId, enabled)
-            else if (enabled) _symbolicNotebookKeys.value + file.syncId else _symbolicNotebookKeys.value - file.syncId
-    }
 
     fun setSymbolicMode(fileId: Long, enabled: Boolean) {
         viewModelScope.launch(ioDispatcher) {
@@ -214,13 +204,12 @@ class CalculatorViewModel(
                 val file = dao.getFileById(fileId) ?: return@withLock
                 if (file.isGlobal || file.isLocked || isSymbolic(file) == enabled) return@withLock
                 symbolicSessions.discard(file.syncId)
-                storeSymbolicMode(file, enabled)
                 val lines = dao.getLinesForFileSync(fileId)
                 val cleared = lines.map { it.copy(result = "", resultLatex = null, resultDiagnostics = null) }
                 val updated = if (enabled) cleared
                     else MathEngine.calculate(cleared, createFileContextLoader(fileId), 
                         rationalMode = _rationalMode.value, dateFormat = getResolvedDateFormat())
-                dao.updateLines(fileId, updated.map { it.copy(version = it.version + 1) }, updateTimestamp = false)
+                dao.changeNotebookEngine(file, enabled, updated.map { it.copy(version = it.version + 1) })
             }
         }
     }
@@ -1158,8 +1147,7 @@ class CalculatorViewModel(
 
     fun createNewFile(context: Context, onCreated: (Long) -> Unit = {}) {
         viewModelScope.launch(ioDispatcher) {
-            val fileId = dao.createNewFile("Untitled", System.currentTimeMillis())
-            dao.getFileById(fileId)?.let { storeSymbolicMode(it, true) }
+            val fileId = dao.createNewFile("Untitled", System.currentTimeMillis(), symbolic = true)
             if (SyncManager.isSyncActive(context)) {
                 syncFiles(context)
             }
@@ -1171,7 +1159,6 @@ class CalculatorViewModel(
         viewModelScope.launch(ioDispatcher) {
             val fileId = dao.duplicateFile(sourceFileId, System.currentTimeMillis())
             if (fileId != null) {
-                if (isSymbolic(sourceFileId)) dao.getFileById(fileId)?.let { storeSymbolicMode(it, true) }
                 if (SyncManager.isSyncActive(context)) {
                     syncFiles(context)
                 }
@@ -1735,7 +1722,6 @@ class CalculatorViewModel(
                     operation()
                 } finally {
                     // Restored cells are historical snapshots, never a restored live kernel.
-                    if (prefs != null) _symbolicNotebookKeys.value = NotebookModeStore.read(prefs)
                     symbolicSessions.clear()
                     undoStacks.clear()
                     redoStacks.clear()

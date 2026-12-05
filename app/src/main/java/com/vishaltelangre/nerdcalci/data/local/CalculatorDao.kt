@@ -46,6 +46,18 @@ abstract class CalculatorDao {
         return id
     }
 
+    @Query("SELECT syncId FROM files WHERE isSymbolic = 1 AND isGlobal = 0")
+    abstract fun observeSymbolicNotebookKeys(): Flow<List<String>>
+
+    /** Change engine and its cell outputs atomically, retaining local cell IDs. */
+    @Transaction
+    open suspend fun changeNotebookEngine(file: FileEntity, symbolic: Boolean, lines: List<LineEntity>) {
+        require(!file.isGlobal && !file.isLocked)
+        require(getFileById(file.id) == file) { "Notebook changed during engine switch" }
+        internalUpdateFile(file.copy(isSymbolic = symbolic, lastModified = System.currentTimeMillis()))
+        internalUpdateLines(lines)
+    }
+
     // Returns files with pinned files first, then sorted by most recently modified.
     // Excludes temporary and global files.
     @Query("SELECT * FROM files WHERE isTemporary = 0 AND isGlobal = 0 ORDER BY isPinned DESC, lastModified DESC")
@@ -255,11 +267,11 @@ abstract class CalculatorDao {
     abstract fun getAllNonEmptyTagStrings(): Flow<List<String>>
 
     @Transaction
-    open suspend fun createNewFile(baseName: String, createdAt: Long): Long {
+    open suspend fun createNewFile(baseName: String, createdAt: Long, symbolic: Boolean = false): Long {
         val uniqueName = FilenameUtils.generateUniqueFileName(baseName) { name ->
             doesFileExist(name)
         }
-        val fileId = insertFile(FileEntity(name = uniqueName, lastModified = createdAt, createdAt = createdAt))
+        val fileId = insertFile(FileEntity(name = uniqueName, lastModified = createdAt, createdAt = createdAt, isSymbolic = symbolic))
         // Insert a default empty line
         internalInsertLine(LineEntity(fileId = fileId, sortOrder = 0, expression = "", result = ""))
         return fileId
@@ -313,7 +325,8 @@ abstract class CalculatorDao {
                 createdAt = createdAt,
                 isPinned = false,
                 isLocked = false,
-                tags = sourceFile.tags
+                tags = sourceFile.tags,
+                isSymbolic = sourceFile.isSymbolic && !sourceFile.isGlobal
             )
         )
 

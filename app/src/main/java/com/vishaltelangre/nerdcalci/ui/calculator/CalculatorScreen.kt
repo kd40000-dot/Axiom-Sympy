@@ -584,7 +584,7 @@ fun CalculatorScreen(
     val isScratchpad = scratchpadFileId != null && fileId == scratchpadFileId
     val currentFile = files.find { it.id == fileId }
     val isGlobalFile = currentFile?.isGlobal ?: ((currentFile?.id == globalFileId || fileId == globalFileId) && globalFileId != null)
-    val symbolicKeys by viewModel.symbolicNotebookKeys.collectAsState()
+    val symbolicKeys by viewModel.symbolicNotebookKeys.collectAsState(initial = emptySet())
     val runningSymbolic by viewModel.runningSymbolicFile.collectAsState()
     val symbolicNotice by viewModel.symbolicNotice.collectAsState()
     val isSymbolic = currentFile?.let { !it.isGlobal && it.syncId in symbolicKeys } == true

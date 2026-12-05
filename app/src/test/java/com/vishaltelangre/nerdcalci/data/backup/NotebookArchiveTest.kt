@@ -3,7 +3,6 @@ package com.vishaltelangre.nerdcalci.data.backup
 import android.content.Context
 import android.content.SharedPreferences
 import com.vishaltelangre.nerdcalci.data.local.FakeCalculatorDao
-import com.vishaltelangre.nerdcalci.data.local.NotebookModeStore
 import com.vishaltelangre.nerdcalci.data.local.entities.FileEntity
 import com.vishaltelangre.nerdcalci.data.local.entities.LineEntity
 import io.mockk.every
@@ -20,7 +19,7 @@ import java.util.zip.ZipOutputStream
 class NotebookArchiveTest {
     private val source = FileEntity(
         id = 11, name = "Logistic Δ", syncId = "notebook-identity",
-        createdAt = 123, lastModified = 456, isPinned = true, isLocked = true, tags = "ode,physics"
+        createdAt = 123, lastModified = 456, isPinned = true, isLocked = true, tags = "ode,physics", isSymbolic = true
     )
     private val lines = listOf(
         LineEntity(id = 7, fileId = 11, sortOrder = 0, expression = "  f[x_] := x^2\n(* note # *)  ",
@@ -30,19 +29,11 @@ class NotebookArchiveTest {
         LineEntity(id = 9, fileId = 11, sortOrder = 2, expression = "1", result = "1"),
         LineEntity(id = 10, fileId = 11, sortOrder = 3, expression = "", result = "")
     )
-    private val entry = NotebookArchiveEntry(source, true, lines)
-    private var modes = setOf(source.syncId)
+    private val entry = NotebookArchiveEntry(source, lines)
     private val prefs = mockk<SharedPreferences>(relaxed = true)
-    private val editor = mockk<SharedPreferences.Editor>(relaxed = true)
     private val context = mockk<Context>(relaxed = true)
     init {
         every { context.getSharedPreferences(any(), any()) } returns prefs
-        every { prefs.getStringSet(NotebookModeStore.KEY, any()) } answers { modes }
-        every { prefs.edit() } returns editor
-        every { editor.putStringSet(NotebookModeStore.KEY, any()) } answers {
-            modes = secondArg<Set<String>>().toSet()
-            editor
-        }
     }
 
     private fun zip(vararg content: String): ByteArray = ByteArrayOutputStream().also { out ->
@@ -61,7 +52,7 @@ class NotebookArchiveTest {
     @Test fun exactRoundTrip() {
         val decoded = NotebookArchive.decode(NotebookArchive.encode(entry))
         assertEquals(source.copy(id = 0), decoded.file)
-        assertTrue(decoded.symbolic)
+        assertTrue(decoded.file.isSymbolic)
         assertEquals(lines.map { it.copy(id = 0, fileId = 0) }, decoded.lines)
     }
 
@@ -71,12 +62,11 @@ class NotebookArchiveTest {
         lines.forEach(original::addLine)
         val out = ByteArrayOutputStream()
         assertEquals(1, BackupManager.writeBackupZip(context, original, out))
-        modes = emptySet()
         val restored = FakeCalculatorDao()
         restore(restored, out.toByteArray(), ConflictResolution.KEEP_LOCAL_FILE)
         val file = restored.files.single()
         assertEquals(source.copy(id = file.id), file)
-        assertEquals(setOf(source.syncId), modes)
+        assertTrue(file.isSymbolic)
         assertEquals(lines.map { it.copy(id = 0, fileId = file.id) },
             restored.getLinesForFileSync(file.id).map { it.copy(id = 0) })
     }
@@ -90,7 +80,7 @@ class NotebookArchiveTest {
         val copy = dao.files.single { it.id != source.id }
         assertNotEquals(source.syncId, copy.syncId)
         assertEquals("Logistic Δ (1)", copy.name)
-        assertTrue(copy.syncId in modes)
+        assertTrue(copy.isSymbolic)
         assertEquals(lines, dao.getLinesForFileSync(source.id))
     }
 
@@ -131,8 +121,8 @@ class NotebookArchiveTest {
 
     @Test fun globalConflictKeepLocalOrReplaceMaintainsSingleton() = runBlocking {
         val dao = FakeCalculatorDao()
-        val local = source.copy(isGlobal = true)
-        val incoming = entry.copy(file = local.copy(syncId = "other-global-identity"), symbolic = false)
+        val local = source.copy(isGlobal = true, isSymbolic = false)
+        val incoming = entry.copy(file = local.copy(syncId = "other-global-identity"))
         dao.addFile(local)
         dao.addLine(lines.first().copy(result = "local"))
         val bytes = zip(NotebookArchive.encode(incoming))
@@ -155,10 +145,10 @@ class NotebookArchiveTest {
 
     @Test fun globalKeepBothRejectedWithoutChangingLocalNotebook() = runBlocking {
         val dao = FakeCalculatorDao()
-        val global = source.copy(isGlobal = true)
+        val global = source.copy(isGlobal = true, isSymbolic = false)
         dao.addFile(global)
         dao.addLine(lines.first())
-        val incoming = entry.copy(file = global, symbolic = false)
+        val incoming = entry.copy(file = global)
         try {
             restore(dao, zip(NotebookArchive.encode(incoming)), ConflictResolution.KEEP_BOTH_FILES)
             fail("Expected singleton rejection")

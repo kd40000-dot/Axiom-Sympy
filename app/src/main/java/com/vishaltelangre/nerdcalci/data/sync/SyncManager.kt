@@ -11,7 +11,6 @@ import com.vishaltelangre.nerdcalci.core.FileContextLoader
 import com.vishaltelangre.nerdcalci.core.MathContext
 import com.vishaltelangre.nerdcalci.core.MathEngine
 import com.vishaltelangre.nerdcalci.data.local.CalculatorDao
-import com.vishaltelangre.nerdcalci.data.local.NotebookModeStore
 import com.vishaltelangre.nerdcalci.data.local.entities.FileEntity
 import com.vishaltelangre.nerdcalci.data.local.entities.LineEntity
 import com.vishaltelangre.nerdcalci.utils.FileUtils
@@ -159,8 +158,7 @@ object SyncManager {
 
             // The legacy sync format recalculates through the numeric engine and can
             // erase symbolic results/mode. Fail closed until native sync is implemented.
-            val symbolicKeys = NotebookModeStore.read(prefs)
-            if (dao.getAllFilesSync().any { it.syncId in symbolicKeys }) {
+            if (dao.getAllFilesSync().any { it.isSymbolic }) {
                 return@withContext Result.failure(IllegalStateException("Sync is temporarily unavailable with symbolic notebooks. Use Axiom ZIP backups instead."))
             }
 

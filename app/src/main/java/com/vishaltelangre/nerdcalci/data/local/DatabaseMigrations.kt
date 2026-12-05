@@ -121,8 +121,19 @@ object DatabaseMigrations {
         }
     }
 
+    // Import the previous preference registry within Room's migration transaction.
+    fun migration11To12(symbolicKeys: Set<String>) = object : Migration(11, 12) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE files ADD COLUMN isSymbolic INTEGER NOT NULL DEFAULT 0")
+            for (key in symbolicKeys) {
+                db.execSQL("UPDATE files SET isSymbolic = 1 WHERE syncId = ? AND isGlobal = 0", arrayOf<Any>(key))
+            }
+        }
+    }
+
     /**
-     * All migrations in order.
+     * Historical migrations in order. The context-specific 11→12 migration
+     * is supplied by NotebookDatabase.
      * Add new migrations to this array as the database evolves.
      */
     val ALL_MIGRATIONS = arrayOf(

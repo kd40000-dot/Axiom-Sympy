@@ -10,7 +10,6 @@ import com.vishaltelangre.nerdcalci.core.MathEngine
 import com.vishaltelangre.nerdcalci.core.FileContextLoader
 import com.vishaltelangre.nerdcalci.core.MathContext
 import com.vishaltelangre.nerdcalci.data.local.CalculatorDao
-import com.vishaltelangre.nerdcalci.data.local.NotebookModeStore
 import com.vishaltelangre.nerdcalci.data.local.entities.FileEntity
 import com.vishaltelangre.nerdcalci.data.local.entities.LineEntity
 import com.vishaltelangre.nerdcalci.data.sync.SyncManager
@@ -383,14 +382,13 @@ object BackupManager {
     }
 
     internal suspend fun writeBackupZip(context: Context, dao: CalculatorDao, outputStream: OutputStream): Int {
-        val modes = NotebookModeStore.read(prefs(context))
         val snapshots = dao.snapshotNotebooksForBackup()
         require(snapshots.size <= NotebookArchive.MAX_ENTRIES) { "Too many notebooks for one backup" }
         var totalBytes = 0L
         ZipOutputStream(outputStream).use { zipOut ->
             snapshots.forEachIndexed { index, (file, lines) ->
                 val content = NotebookArchive.encode(NotebookArchiveEntry(
-                    file, !file.isGlobal && file.syncId in modes, lines
+                    file, lines
                 ))
                 val bytes = content.toByteArray(Charsets.UTF_8)
                 totalBytes += bytes.size
@@ -413,7 +411,6 @@ object BackupManager {
         var added = 0
         var overwritten = 0
         var skipped = 0
-        val preferences = prefs(context)
         for ((index, entry) in entries.withIndex()) {
             kotlinx.coroutines.currentCoroutineContext().let {
                 if (!it.isActive) throw kotlinx.coroutines.CancellationException("Restore cancelled")
@@ -450,10 +447,6 @@ object BackupManager {
                 }
             }
             dao.restoreArchivedNotebook(restored, entry.lines, replacing)
-            if (replacing != null && replacing.syncId != restored.syncId) {
-                NotebookModeStore.set(preferences, replacing.syncId, false)
-            }
-            NotebookModeStore.set(preferences, restored.syncId, entry.symbolic)
             if (replacing == null) added++ else overwritten++
         }
         return RestoreResult(added + overwritten + skipped, overwritten, skipped, added)
@@ -654,8 +647,7 @@ object BackupManager {
                             }
 
                             val legacyIdentity = metadata.id?.let { dao.getFileBySyncId(it) }
-                            val symbolicKeys = NotebookModeStore.read(prefs(context))
-                            require(fileToDelete?.syncId !in symbolicKeys) {
+                            require(fileToDelete?.isSymbolic != true) {
                                 "Legacy backup cannot replace a symbolic notebook; keep both instead"
                             }
                             require(legacyIdentity == null || (fileToDelete == null && finalFileName != fileName)) {

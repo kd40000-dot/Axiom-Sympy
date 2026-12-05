@@ -42,6 +42,9 @@ open class FakeCalculatorDao : CalculatorDao() {
     private fun nextFileId() = fileIdGen.incrementAndGet()
     private fun nextLineId() = lineIdGen.incrementAndGet()
 
+    override fun observeSymbolicNotebookKeys(): Flow<List<String>> =
+        _files.map { files -> files.filter { it.isSymbolic && !it.isGlobal }.map { it.syncId } }
+
     override fun getAllFiles(): Flow<List<FileEntity>> =
         _files.map { files ->
             files
@@ -212,6 +215,7 @@ open class FakeCalculatorDao : CalculatorDao() {
                 isTemporary = false,
                 isLocked = false,
                 tags = sourceFile.tags,
+                isSymbolic = sourceFile.isSymbolic && !sourceFile.isGlobal,
                 syncId = UUID.randomUUID().toString()
             )
         )

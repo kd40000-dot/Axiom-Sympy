@@ -16,7 +16,6 @@ import java.util.zip.ZipInputStream
  */
 data class NotebookArchiveEntry(
     val file: FileEntity,
-    val symbolic: Boolean,
     val lines: List<LineEntity>
 )
 
@@ -36,7 +35,7 @@ object NotebookArchive {
     fun encode(entry: NotebookArchiveEntry): String {
         val f = entry.file
         require(f.syncId.isNotBlank() && f.name.isNotBlank() && !f.isTemporary)
-        require(!f.isGlobal || !entry.symbolic)
+        require(!f.isGlobal || !f.isSymbolic)
         require(entry.lines.size <= MAX_CELLS)
         val cells = JSONArray()
         entry.lines.forEach { line ->
@@ -57,7 +56,7 @@ object NotebookArchive {
             put("locked", f.isLocked)
             put("global", f.isGlobal)
             put("tags", f.tags)
-            put("engine", if (entry.symbolic) "symbolic" else "numeric")
+            put("engine", if (f.isSymbolic) "symbolic" else "numeric")
             put("cells", cells)
         }.toString()
         return JSONObject().apply {
@@ -99,7 +98,8 @@ object NotebookArchive {
             isPinned = payload.getBoolean("pinned"),
             isLocked = payload.getBoolean("locked"),
             isGlobal = payload.getBoolean("global"),
-            tags = payload.requiredString("tags")
+            tags = payload.requiredString("tags"),
+            isSymbolic = symbolic
         )
         require(file.name.isNotBlank() && file.syncId.isNotBlank() && (!file.isGlobal || !symbolic))
         val cells = payload.getJSONArray("cells")
@@ -115,7 +115,7 @@ object NotebookArchive {
                 version = cell.getLong("revision").also { require(it >= 0) }
             )
         }
-        return NotebookArchiveEntry(file, symbolic, lines)
+        return NotebookArchiveEntry(file, lines)
     }
 
     /**

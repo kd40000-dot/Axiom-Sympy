@@ -1,6 +1,7 @@
 package com.vishaltelangre.nerdcalci.data.local.entities
 
 import androidx.room.Entity
+import androidx.room.ColumnInfo
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -21,7 +22,8 @@ data class FileEntity(
     val syncId: String = UUID.randomUUID().toString(),
     val isTemporary: Boolean = false,
     val isGlobal: Boolean = false,
-    val tags: String = ""
+    val tags: String = "",
+    @ColumnInfo(defaultValue = "0") val isSymbolic: Boolean = false
 )
 
 @Entity(
