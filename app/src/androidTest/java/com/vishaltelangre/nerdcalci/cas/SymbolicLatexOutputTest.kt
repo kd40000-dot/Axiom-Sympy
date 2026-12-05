@@ -5,11 +5,10 @@ import android.graphics.Canvas
 import android.graphics.Color
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.room.Room
 import androidx.room.testing.MigrationTestHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import com.vishaltelangre.nerdcalci.data.local.AppDatabase
-import com.vishaltelangre.nerdcalci.data.local.DatabaseMigrations
+import com.vishaltelangre.nerdcalci.data.local.NotebookDatabase
 import com.vishaltelangre.nerdcalci.ui.calculator.SymbolicLatexRenderer
 import org.junit.Assert.*
 import org.junit.Rule
@@ -43,15 +42,14 @@ class SymbolicLatexOutputTest {
 
     @Test fun upgradeExistingNotebookWithoutLosingResults() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val name = "axiom-migration-10-11"
+        val name = "axiom-migration-10-current"
         context.deleteDatabase(name)
         helper.createDatabase(name, 10).apply {
             execSQL("INSERT INTO files (id,name,lastModified,createdAt,isPinned,isLocked,syncId,isTemporary,isGlobal,tags) VALUES (1,'Notebook',0,0,0,0,'test-id',0,0,'')")
             execSQL("INSERT INTO lines (id,fileId,sortOrder,expression,result,version) VALUES (1,1,0,'1/2','1 / 2',0)")
             close()
         }
-        val room = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(*DatabaseMigrations.ALL_MIGRATIONS).build()
+        val room = NotebookDatabase.build(context, name)
         try {
             val db = room.openHelper.writableDatabase
             db.query("SELECT expression,result,resultLatex,resultDiagnostics FROM lines WHERE id=1").use {
