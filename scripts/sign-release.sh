@@ -32,8 +32,8 @@ work="$(mktemp -d "$parent/.sign.XXXXXXXX")"
 trap 'rm -rf "$work"' EXIT
 "$signer" sign --ks "$KEYSTORE_PATH" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$work/signed.apk" "$input"
 "$signer" verify --verbose --print-certs "$work/signed.apk" > "$work/signature.txt"
-mapfile -t digests < <(sed -n "s/^Signer #[0-9][0-9]* certificate SHA-256 digest: //p" "$work/signature.txt" | tr "[:upper:]" "[:lower:]")
-[[ "${#digests[@]}" == 1 && "${digests[0]}" == "$expected" ]] || { echo "Signing certificate fingerprint mismatch" >&2; exit 1; }
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+python3 "$script_dir/verify_certificate.py" "$expected" < "$work/signature.txt"
 mv "$work/signed.apk" "$output"
 mv "$work/signature.txt" "$output.signature.txt"
 (cd "$parent" && sha256sum "$(basename "$output")" > "$(basename "$output").sha256")
