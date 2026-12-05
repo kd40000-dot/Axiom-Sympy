@@ -10,6 +10,7 @@ import com.vishaltelangre.nerdcalci.core.MathEngine
 import com.vishaltelangre.nerdcalci.core.FileContextLoader
 import com.vishaltelangre.nerdcalci.core.MathContext
 import com.vishaltelangre.nerdcalci.data.local.CalculatorDao
+import com.vishaltelangre.nerdcalci.data.local.NotebookModeStore
 import com.vishaltelangre.nerdcalci.data.local.entities.FileEntity
 import com.vishaltelangre.nerdcalci.data.local.entities.LineEntity
 import com.vishaltelangre.nerdcalci.data.sync.SyncManager
@@ -371,44 +372,76 @@ object BackupManager {
             }
     }
 
-    private suspend fun writeBackupZip(context: Context, dao: CalculatorDao, outputStream: OutputStream): Int {
-        val filesList = dao.getAllFilesSync() + listOfNotNull(dao.getGlobalFile())
-        var exportedCount = 0
-
+    internal suspend fun writeBackupZip(context: Context, dao: CalculatorDao, outputStream: OutputStream): Int {
+        val modes = NotebookModeStore.read(prefs(context))
+        val snapshots = dao.snapshotNotebooksForBackup()
         ZipOutputStream(outputStream).use { zipOut ->
-            filesList.forEach { file ->
-                val lines = dao.getLinesForFileSync(file.id)
-                val body = FileUtils.formatCanonicalFileBody(lines)
-                val contentHash = FileUtils.calculateHash(body)
-                val content = FileUtils.formatCanonicalFileContent(
-                    lines = lines,
-                    metadata = FileMetadata(
-                        id = file.syncId,
-                        isPinned = file.isPinned,
-                        isLocked = file.isLocked,
-                        isGlobal = file.isGlobal,
-                        lastModified = file.lastModified,
-                        createdAt = file.createdAt,
-                        contentHash = contentHash
-                    )
-                )
-
-                val entry = ZipEntry("${file.name}${Constants.EXPORT_FILE_EXTENSION}")
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    entry.setLastModifiedTime(FileTime.fromMillis(file.lastModified))
-                    entry.setCreationTime(FileTime.fromMillis(file.createdAt))
-                } else {
-                    entry.time = file.lastModified
-                }
+            snapshots.forEachIndexed { index, (file, lines) ->
+                val content = NotebookArchive.encode(NotebookArchiveEntry(
+                    file, !file.isGlobal && file.syncId in modes, lines
+                ))
+                val entry = ZipEntry("notebooks/$index${NotebookArchive.EXTENSION}")
+                entry.time = file.lastModified
                 zipOut.putNextEntry(entry)
-                zipOut.write(content.toByteArray())
+                zipOut.write(content.toByteArray(Charsets.UTF_8))
                 zipOut.closeEntry()
-                exportedCount++
             }
-            zipOut.finish()
         }
+        return snapshots.size
+    }
 
-        return exportedCount
+    private suspend fun restoreNativeArchive(
+        context: Context, dao: CalculatorDao, entries: List<NotebookArchiveEntry>,
+        onProgress: suspend (Int, Int, String) -> Unit,
+        onConflict: suspend (String, Long, Long) -> ConflictResolution
+    ): RestoreResult {
+        var added = 0
+        var overwritten = 0
+        var skipped = 0
+        val preferences = prefs(context)
+        for ((index, entry) in entries.withIndex()) {
+            kotlinx.coroutines.currentCoroutineContext().let {
+                if (!it.isActive) throw kotlinx.coroutines.CancellationException("Restore cancelled")
+            }
+            val incoming = entry.file
+            onProgress(index + 1, entries.size, incoming.name)
+            val byIdentity = dao.getFileBySyncId(incoming.syncId)
+            val byName = dao.getFileByName(incoming.name)
+            val global = if (incoming.isGlobal) dao.getGlobalFile() else null
+            val matches = listOfNotNull(byIdentity, byName, global).distinctBy { it.id }
+            require(matches.size <= 1) { "Notebook name and identity match different local notebooks: ${incoming.name}" }
+            val existing = matches.singleOrNull()
+            require(existing == null || (!existing.isTemporary && existing.isGlobal == incoming.isGlobal)) {
+                "Notebook type conflicts with local notebook"
+            }
+            var restored = incoming
+            var replacing: FileEntity? = null
+            if (existing != null) {
+                when (onConflict(incoming.name, existing.lastModified, incoming.lastModified)) {
+                    ConflictResolution.KEEP_LOCAL_FILE -> {
+                        skipped++
+                        continue
+                    }
+                    ConflictResolution.KEEP_BOTH_FILES -> {
+                        require(!incoming.isGlobal) { "Only one global notebook can exist" }
+                        var suffix = 1
+                        var name = incoming.name
+                        while (dao.doesFileExist(name)) {
+                            name = "${incoming.name} (${suffix++})"
+                        }
+                        restored = incoming.copy(name = name, syncId = java.util.UUID.randomUUID().toString())
+                    }
+                    ConflictResolution.REPLACE_WITH_FILE_FROM_ZIP -> replacing = existing
+                }
+            }
+            dao.restoreArchivedNotebook(restored, entry.lines, replacing)
+            if (replacing != null && replacing.syncId != restored.syncId) {
+                NotebookModeStore.set(preferences, replacing.syncId, false)
+            }
+            NotebookModeStore.set(preferences, restored.syncId, entry.symbolic)
+            if (replacing == null) added++ else overwritten++
+        }
+        return RestoreResult(added + overwritten + skipped, overwritten, skipped, added)
     }
 
     internal suspend fun importFromZip(
@@ -418,6 +451,12 @@ object BackupManager {
         onProgress: suspend (current: Int, total: Int, fileName: String) -> Unit,
         onConflict: suspend (fileName: String, localModified: Long, zipModified: Long) -> ConflictResolution
     ): RestoreResult {
+        val native = withContext(Dispatchers.IO) {
+            streamSupplier().use { NotebookArchive.readNativeArchive(it, Constants.EXPORT_FILE_EXTENSION) }
+        }
+        if (native != null) return withContext(Dispatchers.IO) {
+            restoreNativeArchive(context, dao, native, onProgress, onConflict)
+        }
         val existingFiles = dao.getAllFilesSync() + listOfNotNull(dao.getGlobalFile())
         val existingNames = existingFiles.map { it.name }.toMutableSet()
         var overwrittenCount = 0

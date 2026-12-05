@@ -12,6 +12,40 @@ import kotlinx.coroutines.flow.Flow
  */
 @Dao
 abstract class CalculatorDao {
+
+    /** A consistent database snapshot for all non-temporary notebooks. */
+    @Transaction
+    open suspend fun snapshotNotebooksForBackup(): List<Pair<FileEntity, List<LineEntity>>> =
+        (getAllFilesSync() + listOfNotNull(getGlobalFile())).map { it to getLinesForFileSync(it.id) }
+
+    /**
+     * Replace one notebook atomically. Reject unexpected name/identity conflicts
+     * instead of relying on INSERT OR REPLACE (which can cascade-delete cells).
+     */
+    @Transaction
+    open suspend fun restoreArchivedNotebook(
+        file: FileEntity, lines: List<LineEntity>, expected: FileEntity?
+    ): Long {
+        val byId = getFileBySyncId(file.syncId)
+        val byName = getFileByName(file.name)
+        val global = if (file.isGlobal) getGlobalFile() else null
+        require(listOfNotNull(byId, byName, global).all { it.id == expected?.id }) {
+            "Notebook identity or name changed during restore"
+        }
+        val id = if (expected == null) {
+            insertFile(file.copy(id = 0))
+        } else {
+            require(getFileById(expected.id) == expected) { "Local notebook changed during restore" }
+            internalUpdateFile(file.copy(id = expected.id))
+            internalDeleteLinesForFile(expected.id)
+            expected.id
+        }
+        if (lines.isNotEmpty()) {
+            internalInsertLines(lines.mapIndexed { index, line -> line.copy(id = 0, fileId = id, sortOrder = index) })
+        }
+        return id
+    }
+
     // Returns files with pinned files first, then sorted by most recently modified.
     // Excludes temporary and global files.
     @Query("SELECT * FROM files WHERE isTemporary = 0 AND isGlobal = 0 ORDER BY isPinned DESC, lastModified DESC")

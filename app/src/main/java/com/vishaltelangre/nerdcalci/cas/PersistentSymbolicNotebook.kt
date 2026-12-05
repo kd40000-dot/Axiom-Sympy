@@ -64,4 +64,5 @@ class SymbolicNotebookSessions(private val capacity: Int = 2) {
     }
 
     fun discard(key: String) { sessions.remove(key) }
+    fun clear() { sessions.clear() }
 }

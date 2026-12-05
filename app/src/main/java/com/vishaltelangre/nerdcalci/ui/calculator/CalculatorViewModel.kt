@@ -23,6 +23,7 @@ import com.vishaltelangre.nerdcalci.data.backup.BackupManager
 import com.vishaltelangre.nerdcalci.data.backup.ConflictResolution
 import com.vishaltelangre.nerdcalci.data.backup.RestoreResult
 import com.vishaltelangre.nerdcalci.data.local.CalculatorDao
+import com.vishaltelangre.nerdcalci.data.local.NotebookModeStore
 import com.vishaltelangre.nerdcalci.data.local.entities.FileEntity
 import com.vishaltelangre.nerdcalci.data.local.entities.LineEntity
 import com.vishaltelangre.nerdcalci.data.local.entities.FileSortCriteria
@@ -187,7 +188,7 @@ class CalculatorViewModel(
     // Mutex to ensure atomic recalculation cycles per fileId
     // Store local notebook mode by stable sync identity, not transient Room row ID.
     private val _symbolicNotebookKeys = MutableStateFlow(
-        prefs?.getStringSet("axiom.symbolicNotebooks", emptySet())?.toSet().orEmpty()
+        NotebookModeStore.read(prefs)
     )
     val symbolicNotebookKeys: StateFlow<Set<String>> = _symbolicNotebookKeys.asStateFlow()
     private val symbolicSessions = com.vishaltelangre.nerdcalci.cas.SymbolicNotebookSessions()
@@ -202,10 +203,8 @@ class CalculatorViewModel(
     private suspend fun isSymbolic(fileId: Long): Boolean = isSymbolic(dao.getFileById(fileId))
 
     private fun storeSymbolicMode(file: FileEntity, enabled: Boolean) {
-        val next = if (enabled) _symbolicNotebookKeys.value + file.syncId
-            else _symbolicNotebookKeys.value - file.syncId
-        _symbolicNotebookKeys.value = next
-        prefs?.edit()?.putStringSet("axiom.symbolicNotebooks", next)?.apply()
+        _symbolicNotebookKeys.value = if (prefs != null) NotebookModeStore.set(prefs, file.syncId, enabled)
+            else if (enabled) _symbolicNotebookKeys.value + file.syncId else _symbolicNotebookKeys.value - file.syncId
     }
 
     fun setSymbolicMode(fileId: Long, enabled: Boolean) {
@@ -801,7 +800,7 @@ class CalculatorViewModel(
         viewModelScope.launch {
             _isSyncing.value = true
             try {
-                val result = SyncManager.performSync(context, dao)
+                val result = calculationMutex.withLock { SyncManager.performSync(context, dao) }
                 if (result.isFailure) {
                     _uiEvents.emit(HomeUiEvent.ShowMessage("Sync failed: ${result.exceptionOrNull()?.message}"))
                 } else {
@@ -825,7 +824,7 @@ class CalculatorViewModel(
     }
 
     suspend fun backupNow(context: Context): Result<String> {
-        val result = BackupManager.backupNow(context, dao)
+        val result = calculationMutex.withLock { BackupManager.backupNow(context, dao) }
         refreshBackups(context)
         return result
     }
@@ -1660,7 +1659,7 @@ class CalculatorViewModel(
     }
 
     suspend fun exportAllFiles(context: Context, outputUri: Uri): Result<String> {
-        return BackupManager.exportAllFiles(context, dao, outputUri)
+        return calculationMutex.withLock { BackupManager.exportAllFiles(context, dao, outputUri) }
     }
 
     private var restoreJob: kotlinx.coroutines.Job? = null
@@ -1733,7 +1732,19 @@ class CalculatorViewModel(
         _restoreProgress.value = RestoreProgressState(isProcessing = true)
         restoreJob?.cancel()
         restoreJob = viewModelScope.launch {
-            val result = operation()
+            val result = calculationMutex.withLock {
+                try {
+                    operation()
+                } finally {
+                    // Restored cells are historical snapshots, never a restored live kernel.
+                    if (prefs != null) _symbolicNotebookKeys.value = NotebookModeStore.read(prefs)
+                    symbolicSessions.clear()
+                    undoStacks.clear()
+                    redoStacks.clear()
+                    _canUndo.value = emptyMap()
+                    _canRedo.value = emptyMap()
+                }
+            }
             _restoreProgress.value = _restoreProgress.value.copy(
                 isProcessing = false,
                 isSuccess = result.isSuccess,
