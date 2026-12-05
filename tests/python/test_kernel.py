@@ -133,6 +133,7 @@ class KernelTest(unittest.TestCase):
         self.assertEqual(sympy.simplify(rhs - 100/(1+9*sympy.exp(-r*t))), 0)
         self.assertEqual(rhs.subs(t, 0), 10)
         self.assertEqual(sympy.simplify(sympy.diff(rhs,t) - r*rhs*(1-rhs/100)), 0)
+        self.assertEqual(self.evaluate("B[t] /. s[[1]] /. t->0")["result"], "10")
 
     def test_dsolve_derivative_and_boundary_conditions(self):
         result = self.evaluate("s = DSolve[{y''[x] == 0, y[0] == 2, y'[0] == 3}, y[x], x]")
@@ -156,6 +157,25 @@ class KernelTest(unittest.TestCase):
         self.assertEqual(sympy.simplify(sympy.diff(v,t)+u), 0)
         self.assertEqual(u.subs(t,0), 1)
         self.assertEqual(v.subs(t,0), 0)
+
+    def test_context_lookup_preserves_existing_notebook_symbols(self):
+        # Reproduce the shadowing mechanism without a solver or formatter.
+        self.evaluate("Global`t")
+        self.evaluate("System`t")
+        self.assertEqual(self.evaluate("t === Global`t")["result"], "True")
+        self.assertEqual(self.evaluate("Global`t === System`t")["result"], "False")
+        self.assertEqual(self.evaluate('Context[Cos] === "System`"')["result"], "True")
+        self.evaluate('Begin["NotebookTest`"]')
+        self.evaluate("NotebookTest`t")
+        self.assertEqual(self.evaluate("t === NotebookTest`t")["result"], "True")
+        self.evaluate("End[]")
+        self.assertEqual(self.evaluate("t === Global`t")["result"], "True")
+
+    def test_dsolve_custom_context_symbols_are_preserved(self):
+        result = self.evaluate("s = DSolve[{Model`y\'[Model`x] == Model`a Model`y[Model`x], Model`y[0] == 2}, Model`y[Model`x], Model`x]")
+        self.assertFalse(result["out"], result)
+        self.assertEqual(self.evaluate("Model`y[Model`x] /. s[[1]] /. Model`x->0")["result"], "2")
+        self.assertEqual(self.evaluate("s[[1,1,1]] === Model`y[Model`x]")["result"], "True")
 
     def test_dsolve_scalar_ode_and_invalid_condition(self):
         result = self.evaluate("DSolve[y''[x] == 0,y[x],x]")

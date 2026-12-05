@@ -21,6 +21,8 @@ try:
     else:
         solution = evaluate("s = DSolve[{u'[t] == v[t], v'[t] == -u[t], u[0] == 1, v[0] == 0}, {u[t],v[t]}, t]")
         assert not solution["out"], solution
+        assert evaluate('Context[t] === "Global`"')["result"] == "True"
+        assert evaluate('Context[u] === "Global`"')["result"] == "True"
         if mode == "part":
             evaluate("s[[1,1,2]]")
             assert evaluate("s[[1,1,2]] === Cos[t]")["result"] == "True"

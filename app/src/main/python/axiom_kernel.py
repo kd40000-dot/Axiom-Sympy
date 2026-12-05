@@ -4,7 +4,7 @@ import sys
 from threading import get_ident
 from axiom_worker import run_on_worker
 
-from mathics.session import MathicsSession
+from axiom_context import NotebookSession
 from mathics.core.evaluation import Evaluation
 from mathics.core.load_builtin import import_and_load_builtins
 
@@ -57,7 +57,7 @@ class Kernel:
         run_on_worker(self._reset)
 
     def _reset(self):
-        self.session = MathicsSession(catch_interrupt=True)
+        self.session = NotebookSession(catch_interrupt=True)
         self.session.evaluation = NotebookEvaluation(
             definitions=self.session.definitions, catch_interrupt=True
         )

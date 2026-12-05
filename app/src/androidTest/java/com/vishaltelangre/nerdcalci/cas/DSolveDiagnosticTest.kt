@@ -19,6 +19,8 @@ class DSolveDiagnosticTest {
     private fun solved(): MathicsKernel {
         val kernel = kernel()
         evaluate(kernel, "s = DSolve[{u'[t] == v[t], v'[t] == -u[t], u[0] == 1, v[0] == 0}, {u[t],v[t]}, t]")
+        assertEquals("True", evaluate(kernel, "Context[t] === \"Global`\""))
+        assertEquals("True", evaluate(kernel, "Context[u] === \"Global`\""))
         return kernel
     }
     @Test fun replacement() {
