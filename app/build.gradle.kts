@@ -80,7 +80,10 @@ android {
 chaquopy {
     defaultConfig {
         version = "3.10"
-        pip { install("-r", "requirements-mathics.txt") }
+        pip {
+            options("--find-links", file("build/mathics-wheelhouse").absolutePath)
+            install("-r", "requirements-mathics.txt")
+        }
         extractPackages("mathics", "mathics_scanner")
     }
 }

@@ -15,3 +15,19 @@ No persistent symbolic files, 2D math, reliable cancellation, or release signing
 Original numerical editor unchanged. Min API 24, ARM64 and x86_64.
 Next: validate build/runtime, return testable APK if available, then address persistence,
 rendering, cancellation, notebook integration and permanent signing.
+
+## Android packaging follow-up (2026-12-05)
+Run 47483763333: all five host tests passed; Android packaging failed only at
+stopit resolution in the observed log. NumPy, SciPy and Pillow ARM64 wheels
+were located. Chaquopy 17 uses binary-only resolution; stopit 1.1.2 is a
+pure-Python source-only PyPI release. CI now builds the upstream universal
+wheel before Gradle and passes its local directory through --find-links.
+Stopit and mpmath are pinned to the successful host versions. No timeout
+implementation is replaced or disabled. Android runtime still unverified.
+Local Android build prerequisite (Python 3.10, from repository root):
+
+    python3.10 -m pip wheel --no-deps --wheel-dir app/build/mathics-wheelhouse stopit==1.1.2
+    ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+
+If Gradle clean is run, regenerate the wheel afterward. Inspect next CI before
+claiming an APK is ready. Do not claim permanent signing for debug artifacts.
