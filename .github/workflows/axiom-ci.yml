@@ -19,7 +19,24 @@ jobs:
         with:
           python-version: '3.10'
       - run: python -m pip install -r app/requirements-mathics.txt
-      - run: python -m unittest discover -s tests/python -v
+      - name: Isolate DSolve replacement, equality and simplification
+        run: |
+          set +e
+          failed=0
+          for mode in plain part replacement equality simplify; do
+            echo "::group::DSolve probe $mode"
+            timeout 25s python -u tests/python/probe_dsolve.py "$mode"
+            rc=$?
+            echo "Probe $mode exit=$rc"
+            if [ "$rc" -ne 0 ]; then failed=1; fi
+            echo "::endgroup::"
+          done
+          exit "$failed"
+        env:
+          PYTHONPATH: app/src/main/python
+      - name: Validate returned solution expressions independently
+        if: always()
+        run: timeout 120s python -u -m unittest discover -s tests/python -v
         env:
           PYTHONPATH: app/src/main/python
   android:

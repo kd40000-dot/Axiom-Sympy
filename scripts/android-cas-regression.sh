@@ -10,12 +10,12 @@ mkdir -p "$out"
 failed=0
 
 run_case() {
-    local name="$1" classes="$2" expected="$3" rc=0
+    local name="$1" classes="$2" expected="$3" limit="${4:-150}" rc=0
     echo "::group::CAS test $name"
     adb shell am force-stop "$target" || true
     adb shell am force-stop "$target.test" || true
     adb logcat -b all -c || true
-    timeout 150s adb shell am instrument -w -r -e class "$classes" "$runner" \
+    timeout "${limit}s" adb shell am instrument -w -r -e class "$classes" "$runner" \
         2>&1 | tee "$out/$name-instrumentation.log"
     rc=${PIPESTATUS[0]}
     # These commands must execute BEFORE checking JUnit's result.
@@ -40,6 +40,10 @@ run_case text-only "$package.LogisticNotebookRegressionTest#textOnly" 1
 run_case generate-latex "$package.LogisticNotebookRegressionTest#generateLatex" 1
 run_case render-latex "$package.LogisticNotebookRegressionTest#renderLatex" 1
 run_case baseline "$package.MathicsKernelTest,$package.SymbolicNotebookEvaluatorTest,$package.SymbolicLatexOutputTest" 7
+run_case dsolve-replacement "$package.DSolveDiagnosticTest#replacement" 1 30
+run_case dsolve-equality "$package.DSolveDiagnosticTest#equality" 1 30
+run_case dsolve-simplify "$package.DSolveDiagnosticTest#simplify" 1 30
+run_case plain-simplify "$package.DSolveDiagnosticTest#plainSimplify" 1 30
 
 cat "$out/summary.txt"
 cat "$out/"*-instrumentation.log > instrumentation.log

@@ -1,6 +1,7 @@
 import json
 import unittest
 import threading
+import sympy
 from axiom_worker import run_on_worker
 from mathics.session import MathicsSession
 
@@ -103,24 +104,58 @@ class KernelTest(unittest.TestCase):
         self.assertTrue(result["out"])
         self.assertEqual(self.evaluate("2+2")["result"], "4")
 
+    def solution_rhs(self, variable, rule_index=0, bare=False):
+        # Read the returned Mathics expression directly, then compare in SymPy.
+        # Avoid Wolfram ReplaceAll/Equal/Simplify so a failure in one of those
+        # operations cannot masquerade as an incorrect differential equation.
+        def extract():
+            result = self.kernel.session.evaluate(variable)
+            self.assertTrue(result.has_form("List", 1), str(result))
+            rule = result.elements[0].elements[rule_index]
+            self.assertTrue(rule.has_form("Rule", 2), str(rule))
+            rhs = rule.elements[1]
+            if bare:
+                self.assertTrue(rhs.has_form("Function", 2), str(rhs))
+                rhs = rhs.elements[1]
+            converted = rhs.to_sympy()
+            self.assertIsNotNone(converted)
+            print("DSolve rule:", str(rule), "SymPy RHS:", repr(converted), flush=True)
+            return converted
+        return run_on_worker(extract)
+
     def test_dsolve_logistic_initial_condition(self):
         result = self.evaluate("s = DSolve[{B'[t] == r B[t] (1-B[t]/100), B[0] == 10}, B[t], t]")
+        print("Logistic DSolve:", result, flush=True)
         self.assertFalse(result["out"], result)
         self.assertTrue(result["latex"], result)
-        self.assertEqual(self.evaluate("Simplify[(B[t] /. s[[1]]) == 100/(1+9 Exp[-r t])]")["result"], "True")
-        self.assertEqual(self.evaluate("Simplify[B[t] /. s[[1]] /. t->0]")["result"], "10")
+        rhs = self.solution_rhs("s")
+        t, r = (run_on_worker(lambda: self.kernel.session.parse(name).to_sympy()) for name in ("t", "r"))
+        self.assertEqual(sympy.simplify(rhs - 100/(1+9*sympy.exp(-r*t))), 0)
+        self.assertEqual(rhs.subs(t, 0), 10)
+        self.assertEqual(sympy.simplify(sympy.diff(rhs,t) - r*rhs*(1-rhs/100)), 0)
 
     def test_dsolve_derivative_and_boundary_conditions(self):
-        self.evaluate("s = DSolve[{y''[x] == 0, y[0] == 2, y'[0] == 3}, y[x], x]")
-        self.assertEqual(self.evaluate("Simplify[(y[x] /. s[[1]]) == 2+3x]")["result"], "True")
-        self.evaluate("q = DSolve[{y''[x] == 0, y[0] == 1, 5 == y[2]}, y, x]")
-        self.assertEqual(self.evaluate("Simplify[(y /. q[[1]])[3]]")["result"], "7")
+        result = self.evaluate("s = DSolve[{y''[x] == 0, y[0] == 2, y'[0] == 3}, y[x], x]")
+        self.assertFalse(result["out"], result)
+        x = run_on_worker(lambda: self.kernel.session.parse("x").to_sympy())
+        self.assertEqual(sympy.expand(self.solution_rhs("s") - (2+3*x)), 0)
+        result = self.evaluate("q = DSolve[{y''[x] == 0, y[0] == 1, 5 == y[2]}, y, x]")
+        self.assertFalse(result["out"], result)
+        self.assertEqual(sympy.expand(self.solution_rhs("q", bare=True) - (1+2*x)), 0)
 
     def test_dsolve_coupled_system(self):
         result = self.evaluate("s = DSolve[{u'[t] == v[t], v'[t] == -u[t], u[0] == 1, v[0] == 0}, {u[t],v[t]}, t]")
+        print("Coupled DSolve:", result, flush=True)
         self.assertFalse(result["out"], result)
-        self.assertEqual(self.evaluate("Simplify[(u[t] /. s[[1]]) == Cos[t]]")["result"], "True")
-        self.assertEqual(self.evaluate("Simplify[(v[t] /. s[[1]]) == -Sin[t]]")["result"], "True")
+        t = run_on_worker(lambda: self.kernel.session.parse("t").to_sympy())
+        u = self.solution_rhs("s", 0)
+        v = self.solution_rhs("s", 1)
+        self.assertEqual(sympy.simplify(u - sympy.cos(t)), 0)
+        self.assertEqual(sympy.simplify(v + sympy.sin(t)), 0)
+        self.assertEqual(sympy.simplify(sympy.diff(u,t)-v), 0)
+        self.assertEqual(sympy.simplify(sympy.diff(v,t)+u), 0)
+        self.assertEqual(u.subs(t,0), 1)
+        self.assertEqual(v.subs(t,0), 0)
 
     def test_dsolve_scalar_ode_and_invalid_condition(self):
         result = self.evaluate("DSolve[y''[x] == 0,y[x],x]")
