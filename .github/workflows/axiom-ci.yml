@@ -29,7 +29,7 @@ jobs:
             git fetch --no-tags upstream main
             git merge --allow-unrelated-histories --no-commit ca6acaa94f445041edd8869fc9330f4e940a1263
             # Keep our CI only; never run the upstream release automation.
-            git rm .github/workflows/build.yml .github/workflows/release.yml
+            git rm -f .github/workflows/build.yml .github/workflows/release.yml
             sed -i 's/applicationId = "com.vishaltelangre.nerdcalci"/applicationId = "io.github.kd40000_dot.axiom"/;s/versionCode = 498/versionCode = 1/;s/versionName = "4.9.8"/versionName = "0.1.0-dev"/' app/build.gradle.kts
             sed -i 's/>NerdCalci</>Axiom</' app/src/main/res/values/strings.xml
             sed -i 's/rootProject.name = "NerdCalci"/rootProject.name = "Axiom"/' settings.gradle.kts
