@@ -40,7 +40,9 @@ data class LineEntity(
     val sortOrder: Int,
     val expression: String,
     val result: String = "",
-    val version: Long = 0
+    val version: Long = 0,
+    val resultLatex: String? = null,
+    val resultDiagnostics: String? = null
 )
 
 /**

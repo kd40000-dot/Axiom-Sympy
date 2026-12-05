@@ -10,18 +10,18 @@ import org.json.JSONObject
  */
 class PersistentSymbolicNotebook(private val createKernel: () -> (String) -> JSONObject) {
     private var execute: ((String) -> JSONObject)? = null
-    private var previous: List<Pair<String, String>> = emptyList()
+    private var previous: List<LineEntity> = emptyList()
 
     fun run(lines: List<LineEntity>, forceRestart: Boolean = false): List<LineEntity> {
         val expressions = lines.filterNot { it.expression.isBlank() }.map { it.expression }
         if (expressions.isEmpty()) {
             invalidate()
-            return lines.map { it.copy(result = "") }
+            return lines.map { it.copy(result = "", resultLatex = null, resultDiagnostics = null) }
         }
         try {
             val canAppend = !forceRestart && execute != null &&
                 previous.size <= expressions.size &&
-                previous.indices.all { previous[it].first == expressions[it] }
+                previous.indices.all { previous[it].expression == expressions[it] }
             if (!canAppend) {
                 invalidate()
                 execute = createKernel()
@@ -30,12 +30,15 @@ class PersistentSymbolicNotebook(private val createKernel: () -> (String) -> JSO
             val evaluated = previous.toMutableList()
             var index = 0
             val results = lines.map { line ->
-                if (line.expression.isBlank()) return@map line.copy(result = "")
+                if (line.expression.isBlank()) return@map line.copy(result = "", resultLatex = null, resultDiagnostics = null)
                 val result = if (index < previous.size) {
-                    line.copy(result = previous[index].second)
+                    previous[index].let { cached ->
+                        line.copy(result = cached.result, resultLatex = cached.resultLatex,
+                            resultDiagnostics = cached.resultDiagnostics)
+                    }
                 } else {
                     SymbolicNotebookEvaluator.evaluate(listOf(line), kernel).single().also {
-                        evaluated.add(it.expression to it.result)
+                        evaluated.add(it)
                     }
                 }
                 index++

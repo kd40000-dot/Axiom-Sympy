@@ -113,6 +113,14 @@ object DatabaseMigrations {
         }
     }
 
+    // Store rendered symbolic output independently of the plain-text result.
+    val MIGRATION_10_11 = object : Migration(10, 11) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE lines ADD COLUMN resultLatex TEXT")
+            db.execSQL("ALTER TABLE lines ADD COLUMN resultDiagnostics TEXT")
+        }
+    }
+
     /**
      * All migrations in order.
      * Add new migrations to this array as the database evolves.
@@ -126,6 +134,7 @@ object DatabaseMigrations {
         MIGRATION_6_7,
         MIGRATION_7_8,
         MIGRATION_8_9,
-        MIGRATION_9_10
+        MIGRATION_9_10,
+        MIGRATION_10_11
     )
 }

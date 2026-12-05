@@ -216,8 +216,9 @@ class CalculatorViewModel(
                 symbolicSessions.discard(file.syncId)
                 storeSymbolicMode(file, enabled)
                 val lines = dao.getLinesForFileSync(fileId)
-                val updated = if (enabled) lines.map { it.copy(result = "") }
-                    else MathEngine.calculate(lines, createFileContextLoader(fileId), 
+                val cleared = lines.map { it.copy(result = "", resultLatex = null, resultDiagnostics = null) }
+                val updated = if (enabled) cleared
+                    else MathEngine.calculate(cleared, createFileContextLoader(fileId), 
                         rationalMode = _rationalMode.value, dateFormat = getResolvedDateFormat())
                 dao.updateLines(fileId, updated.map { it.copy(version = it.version + 1) }, updateTimestamp = false)
             }
@@ -230,7 +231,7 @@ class CalculatorViewModel(
         dateFormat: String
     ): List<LineEntity> =
         if (lines.firstOrNull()?.let { isSymbolic(it.fileId) } == true)
-            lines.map { it.copy(result = "") }
+            lines.map { it.copy(result = "", resultLatex = null, resultDiagnostics = null) }
         else MathEngine.calculate(lines, loader, rationalMode = rationalMode, dateFormat = dateFormat)
 
     private suspend fun calculateNotebookFrom(
@@ -238,7 +239,7 @@ class CalculatorViewModel(
         rationalMode: Boolean, dateFormat: String
     ): List<LineEntity> =
         if (allLines.firstOrNull()?.let { isSymbolic(it.fileId) } == true)
-            allLines.drop(changedIndex).map { it.copy(result = "") }
+            allLines.drop(changedIndex).map { it.copy(result = "", resultLatex = null, resultDiagnostics = null) }
         else MathEngine.calculateFrom(allLines, changedIndex, loader,
             rationalMode = rationalMode, dateFormat = dateFormat)
 
@@ -258,7 +259,8 @@ class CalculatorViewModel(
                     }
                     val results = notebook.run(lines, forceRestart)
                     val changed = results.zip(lines).mapNotNull { (result, old) ->
-                        if (result.result == old.result) null else result.copy(version = result.version + 1)
+                        if (result.result == old.result && result.resultLatex == old.resultLatex &&
+                            result.resultDiagnostics == old.resultDiagnostics) null else result.copy(version = result.version + 1)
                     }
                     if (changed.isNotEmpty()) dao.updateLines(fileId, changed, updateTimestamp = false)
                 }
@@ -1085,7 +1087,7 @@ class CalculatorViewModel(
         calculationMutex.withLock {
             if (isFileLocked(updatedLine.fileId)) return@withLock
             // Save the user's current typing
-            dao.updateLine(updatedLine)
+            dao.updateLine(if (isSymbolic(updatedLine.fileId)) updatedLine.copy(result = "", resultLatex = null, resultDiagnostics = null) else updatedLine)
 
             // Fetch all lines for this file to ensure context is correct
             val allLines = dao.getLinesForFileSync(updatedLine.fileId)
@@ -1222,7 +1224,7 @@ class CalculatorViewModel(
                 val move = originalExpression.substring(safeSplitIndex)
 
                 // Update the current line with the prefix and clear result
-                dao.updateLine(line.copy(expression = keep, result = "", version = line.version + 1))
+                dao.updateLine(line.copy(expression = keep, result = "", resultLatex = null, resultDiagnostics = null, version = line.version + 1))
 
                 // Insert the new line with the suffix and clear result
                 val newLine = LineEntity(
@@ -1287,6 +1289,8 @@ class CalculatorViewModel(
                 dao.updateLine(line.copy(
                     expression = before + firstChunk,
                     result = "",
+                    resultLatex = null,
+                    resultDiagnostics = null,
                     version = line.version + 1
                 ))
 
@@ -1350,7 +1354,7 @@ class CalculatorViewModel(
                 val expressionToMerge = currentExpression ?: currentLine.expression
                 val mergedExpression = prevLine.expression + expressionToMerge
                 // Update and clear result to prevent stale data display during calculation
-                dao.updateLine(prevLine.copy(expression = mergedExpression, result = "", version = prevLine.version + 1))
+                dao.updateLine(prevLine.copy(expression = mergedExpression, result = "", resultLatex = null, resultDiagnostics = null, version = prevLine.version + 1))
                 dao.deleteAndNormalize(currentLine)
 
                 // Recalculate starting from the merged line

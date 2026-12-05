@@ -1286,19 +1286,21 @@ fun CalculatorScreen(
                     )
                 }
                 Box(modifier = Modifier.weight(1f))
-                VerticalDivider(
-                    modifier = Modifier.fillMaxHeight(),
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant
-                )
-                // Continuous background for the result column
-                Box(
-                    modifier = Modifier
-                        .width(120.dp)
-                        .fillMaxHeight()
-                        .background(MaterialTheme.colorScheme.surface)
-                        .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.15f))
-                )
+                if (!isSymbolic) {
+                    VerticalDivider(
+                        modifier = Modifier.fillMaxHeight(),
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+                    // Continuous background for the numeric result column
+                    Box(
+                        modifier = Modifier
+                            .width(120.dp)
+                            .fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.surface)
+                            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.15f))
+                    )
+                }
             }
 
             // LazyColumn with lines
@@ -2472,12 +2474,20 @@ private fun LineRow(
                     needsSpace = suggestionContext.needsSpace,
                     bottomOffset = bottomOffset
                 )
+                if (isSymbolic && line.result.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    SymbolicOutput(
+                        line = line,
+                        fontSize = editorFontSize,
+                        enabled = !isInSelectionMode,
+                        onCopy = onCopyResult
+                    )
+                }
             }
         }
 
-
-        // Result
-        Box(
+        // Preserve the original calculator's side-by-side numeric result column.
+        if (!isSymbolic) Box(
             modifier = Modifier
                 .width(120.dp)
                 .fillMaxHeight()

@@ -37,6 +37,12 @@ jobs:
         run: python -m pip wheel --no-deps --wheel-dir app/build/mathics-wheelhouse stopit==1.1.2
       - name: Android unit tests and APKs
         run: ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
+      - name: Record generated Room schema
+        if: always()
+        run: |
+          if [ -f app/schemas/com.vishaltelangre.nerdcalci.data.local.AppDatabase/11.json ]; then
+            cat app/schemas/com.vishaltelangre.nerdcalci.data.local.AppDatabase/11.json
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -59,8 +65,8 @@ jobs:
           script: |
             adb install app/build/outputs/apk/debug/app-debug.apk
             adb install app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            adb shell am instrument -w -e class com.vishaltelangre.nerdcalci.cas.MathicsKernelTest,com.vishaltelangre.nerdcalci.cas.SymbolicNotebookEvaluatorTest io.github.kd40000_dot.axiom.test/androidx.test.runner.AndroidJUnitRunner | tee instrumentation.log
-            grep -q 'OK (2 tests)' instrumentation.log
+            adb shell am instrument -w -e class com.vishaltelangre.nerdcalci.cas.MathicsKernelTest,com.vishaltelangre.nerdcalci.cas.SymbolicNotebookEvaluatorTest,com.vishaltelangre.nerdcalci.cas.SymbolicLatexOutputTest io.github.kd40000_dot.axiom.test/androidx.test.runner.AndroidJUnitRunner | tee instrumentation.log
+            grep -q 'OK (4 tests)' instrumentation.log
             adb logcat -d -s AxiomTiming:I
       - uses: actions/upload-artifact@v4
         if: always()

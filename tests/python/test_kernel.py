@@ -50,6 +50,19 @@ class KernelTest(unittest.TestCase):
         self.assertEqual(eval_fresh("1/3 + 1/6 == 1/2"), "True")
 
 
+    def test_latex_and_text_share_one_evaluation(self):
+        self.evaluate("counter = 0")
+        result = self.evaluate("counter++; 1/2")
+        self.assertIn("\\frac", result["latex"])
+        self.assertIsInstance(result["result"], str)
+        self.assertEqual(self.evaluate("counter")["result"], "1")
+
+    def test_latex_respects_suppressed_output(self):
+        result = self.evaluate("a = 3;")
+        self.assertIsNone(result["result"])
+        self.assertIsNone(result["latex"])
+        self.assertEqual(self.evaluate("a")["result"], "3")
+
 
 if __name__ == "__main__":
     unittest.main()

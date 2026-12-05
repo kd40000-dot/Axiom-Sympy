@@ -27,11 +27,15 @@ class SymbolicNotebookEvaluatorTest {
         val results = notebook.run(lines)
         val initialMs = SystemClock.elapsedRealtime() - start
         assertEquals(listOf("3", "", "9", "10"), results.map { it.result })
+        org.junit.Assert.assertNotNull(results.first().resultLatex)
+        org.junit.Assert.assertNull(results[1].resultLatex)
         assertEquals(lines.map { it.id }, results.map { it.id })
         assertEquals(lines.map { it.expression }, results.map { it.expression })
         val appended = lines + LineEntity(id = 5, fileId = 42, sortOrder = 4, expression = "% + a")
         val warmStart = SystemClock.elapsedRealtime()
-        assertEquals("13", notebook.run(appended).last().result)
+        val incremental = notebook.run(appended)
+        assertEquals("13", incremental.last().result)
+        assertEquals(results.first().resultLatex, incremental.first().resultLatex)
         val appendMs = SystemClock.elapsedRealtime() - warmStart
         assertEquals(1, starts)
         val edited = appended.toMutableList().apply { this[0] = this[0].copy(expression = "a = 4") }
