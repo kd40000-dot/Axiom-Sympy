@@ -1,0 +1,5 @@
+- Added support for rate & compound units (e.g. L/h, MB/s) with cancellation & conversion (#160).
+- Added bottom border divider to the last calculation row (#226).
+- Fixed `prev` and `total` re-evaluating `rand()` during incremental recalculation (#227).
+- Fixed numeral system conversions (e.g., `15 dec in hex`, `1 bin`, `1 oct`) multiplying inputs by base radix.
+- Fixed non-numeric arguments (dates, durations) defaulting to zero in cross-file functions (#228).
