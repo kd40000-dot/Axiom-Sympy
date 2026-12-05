@@ -619,6 +619,7 @@ fun CalculatorScreen(
 
     // Track which line is currently focused by the user
     var currentlyFocusedLineId by remember { mutableStateOf<Long?>(null) }
+    var lastFocusedSymbolicCellId by remember(fileId) { mutableStateOf<Long?>(null) }
 
     // Individual multi-select state
     var selectedIndices by remember(fileId) { mutableStateOf(emptySet<Int>()) }
@@ -891,6 +892,24 @@ fun CalculatorScreen(
                                     .navigationBarsPadding()
                             ) {
                                 if (isSymbolic) {
+                                    val focusedId = currentlyFocusedLineId ?: lastFocusedSymbolicCellId
+                                    DropdownMenuItem(
+                                        text = { Text("Run current cell") },
+                                        enabled = !isLocked && runningSymbolic == null &&
+                                            lines.any { it.id == focusedId && it.expression.isNotBlank() },
+                                        onClick = {
+                                            showMenu = false
+                                            focusedId?.let { viewModel.runSymbolicNotebook(context, fileId, cellId = it) }
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Run all (keep kernel)") },
+                                        enabled = !isLocked && runningSymbolic == null,
+                                        onClick = {
+                                            showMenu = false
+                                            viewModel.runSymbolicNotebook(context, fileId, forceAll = true)
+                                        }
+                                    )
                                     DropdownMenuItem(
                                         text = { Text("Run from start (reset kernel)") },
                                         enabled = !isLocked && runningSymbolic == null,
@@ -1405,6 +1424,7 @@ fun CalculatorScreen(
                         conversionColor = conversionColor,
                         onFocused = {
                             currentlyFocusedLineId = line.id
+                            if (isSymbolic) lastFocusedSymbolicCellId = line.id
                             focusLineId = null
                             focusCursorPosition = null
                             focusLineTextOverride = null
@@ -1430,7 +1450,9 @@ fun CalculatorScreen(
                         },
                         onEnter = { expression, splitIndex ->
                             coroutineScope.launch {
-                                val newId = viewModel.splitLine(line.id, splitIndex, expression, effectiveRationalMode)
+                                val newId = if (isSymbolic) viewModel.insertSymbolicCellAfter(line.id, expression)
+                                    else viewModel.splitLine(line.id, splitIndex, expression, effectiveRationalMode)
+                                if (newId < 0) return@launch
                                 focusLineId = newId
                                 // New lines created via Enter (splitting) have a leading space;
                                 // we want to focus at the very start of the moved text (pos 0).
@@ -2289,7 +2311,7 @@ private fun LineRow(
                             }
 
                             // Update local text field state immediately to keep only the prefix text
-                            val keepPart = actualText.substring(0, splitIndexInTransformed)
+                            val keepPart = if (isSymbolic) actualText else actualText.substring(0, splitIndexInTransformed)
                             textFieldValue = adjustedValue.copy(
                                 text = keepPart,
                                 selection = TextRange(keepPart.length),

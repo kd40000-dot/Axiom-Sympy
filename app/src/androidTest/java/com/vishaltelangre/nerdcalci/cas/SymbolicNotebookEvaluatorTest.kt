@@ -39,10 +39,15 @@ class SymbolicNotebookEvaluatorTest {
         val appendMs = SystemClock.elapsedRealtime() - warmStart
         assertEquals(1, starts)
         val edited = appended.toMutableList().apply { this[0] = this[0].copy(expression = "a = 4") }
-        assertEquals("21", notebook.run(edited).last().result)
-        assertEquals(2, starts)
+        val editedResult = notebook.run(edited)
+        assertEquals("4", editedResult.first().result)
+        assertEquals("13", editedResult.last().result)
+        assertEquals(1, starts)
+        // Re-evaluate one historical cell against the new live definition.
+        assertEquals("16", notebook.run(editedResult, cellId = 3L)[2].result)
+        assertEquals(1, starts)
         assertEquals("21", notebook.run(edited, forceRestart = true).last().result)
-        assertEquals(3, starts)
+        assertEquals(2, starts)
         Log.i("AxiomTiming", "Notebook: initial=$initialMs ms append=$appendMs ms")
     }
 }

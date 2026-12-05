@@ -225,13 +225,14 @@ class CalculatorViewModel(
         }
     }
 
-    // Ordinary editing never executes Wolfram code. Invalidate affected results instead.
+    // Interactive symbolic notebooks retain historical outputs and live kernel state.
+    // Ordinary editing never executes Wolfram code.
     private suspend fun calculateNotebook(
         lines: List<LineEntity>, loader: FileContextLoader?, rationalMode: Boolean,
         dateFormat: String
     ): List<LineEntity> =
         if (lines.firstOrNull()?.let { isSymbolic(it.fileId) } == true)
-            lines.map { it.copy(result = "", resultLatex = null, resultDiagnostics = null) }
+            lines
         else MathEngine.calculate(lines, loader, rationalMode = rationalMode, dateFormat = dateFormat)
 
     private suspend fun calculateNotebookFrom(
@@ -239,11 +240,12 @@ class CalculatorViewModel(
         rationalMode: Boolean, dateFormat: String
     ): List<LineEntity> =
         if (allLines.firstOrNull()?.let { isSymbolic(it.fileId) } == true)
-            allLines.drop(changedIndex).map { it.copy(result = "", resultLatex = null, resultDiagnostics = null) }
+            emptyList()
         else MathEngine.calculateFrom(allLines, changedIndex, loader,
             rationalMode = rationalMode, dateFormat = dateFormat)
 
-    fun runSymbolicNotebook(context: Context, fileId: Long, forceRestart: Boolean = false) {
+    fun runSymbolicNotebook(context: Context, fileId: Long, forceRestart: Boolean = false,
+                            forceAll: Boolean = false, cellId: Long? = null) {
         if (!_runningSymbolicFile.compareAndSet(null, fileId)) return
         _symbolicNotice.value = null
         viewModelScope.launch(ioDispatcher) {
@@ -257,7 +259,7 @@ class CalculatorViewModel(
                         val kernel = com.vishaltelangre.nerdcalci.cas.MathicsKernel(appContext)
                         kernel::evaluate
                     }
-                    val results = notebook.run(lines, forceRestart)
+                    val results = notebook.run(lines, forceRestart, forceAll, cellId)
                     val changed = results.zip(lines).mapNotNull { (result, old) ->
                         if (result.result == old.result && result.resultLatex == old.resultLatex &&
                             result.resultDiagnostics == old.resultDiagnostics) null else result.copy(version = result.version + 1)
@@ -1021,6 +1023,7 @@ class CalculatorViewModel(
 
     private suspend fun restoreSnapshot(fileId: Long, snapshot: FileSnapshot, rationalMode: Boolean? = null) {
         dao.restoreLines(fileId, snapshot.lines)
+        if (isSymbolic(fileId)) return // Undo affects document, not kernel history.
 
         // Recalculate everything and batch-write results in one transaction
         val allLines = dao.getLinesForFileSync(fileId)
@@ -1087,7 +1090,16 @@ class CalculatorViewModel(
         calculationMutex.withLock {
             if (isFileLocked(updatedLine.fileId)) return@withLock
             // Save the user's current typing
-            dao.updateLine(if (isSymbolic(updatedLine.fileId)) updatedLine.copy(result = "", resultLatex = null, resultDiagnostics = null) else updatedLine)
+            if (isSymbolic(updatedLine.fileId)) {
+                val current = dao.getLineById(updatedLine.id) ?: return@withLock
+                if (current.expression != updatedLine.expression) {
+                    dao.updateLine(current.copy(expression = updatedLine.expression,
+                        version = maxOf(current.version + 1, updatedLine.version),
+                        result = "", resultLatex = null, resultDiagnostics = null))
+                }
+                return@withLock
+            }
+            dao.updateLine(updatedLine)
 
             // Fetch all lines for this file to ensure context is correct
             val allLines = dao.getLinesForFileSync(updatedLine.fileId)
@@ -1197,6 +1209,23 @@ class CalculatorViewModel(
             }
         }
     }
+
+    /** Enter in a symbolic cell inserts a new cell without splitting its input/output. */
+    suspend fun insertSymbolicCellAfter(lineId: Long, currentExpression: String): Long =
+        withContext(ioDispatcher) {
+            calculationMutex.withLock {
+                val line = dao.getLineById(lineId) ?: return@withLock -1L
+                if (isFileLocked(line.fileId) || !isSymbolic(line.fileId)) return@withLock -1L
+                saveStateForUndo(line.fileId)
+                // Flush any in-flight editor text without destroying an unchanged result.
+                if (line.expression != currentExpression) {
+                    dao.updateLine(line.copy(expression = currentExpression, version = line.version + 1,
+                        result = "", resultLatex = null, resultDiagnostics = null))
+                }
+                dao.moveAndInsertLine(line.fileId, line.id,
+                    LineEntity(fileId = line.fileId, sortOrder = line.sortOrder + 1, expression = ""))
+            }
+        }
 
     /**
      * Splits a line at the given [splitIndex] within its expression.
@@ -1458,7 +1487,6 @@ class CalculatorViewModel(
             calculationMutex.withLock {
                 if (isFileLocked(fileId)) return@withLock
                 saveStateForUndo(fileId)
-                dao.getFileById(fileId)?.let { symbolicSessions.discard(it.syncId) }
                 dao.clearAllLines(fileId)
             }
         }

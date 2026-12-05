@@ -64,6 +64,32 @@ class CalculatorViewModelTest {
     }
 
     @Test
+    fun `symbolic enter preserves result and inserts empty cell below`() = runTest {
+        val file = FileEntity(id = 10L, name = "Symbolic")
+        fakeDao.insertFile(file)
+        viewModel.setSymbolicMode(file.id, true)
+        testScheduler.advanceUntilIdle()
+        val completed = LineEntity(id = 101L, fileId = file.id, sortOrder = 0,
+            expression = "1/2", result = "1 / 2", resultLatex = "\\frac{1}{2}")
+        val later = LineEntity(id = 102L, fileId = file.id, sortOrder = 1,
+            expression = "2+2", result = "4", resultLatex = "4")
+        fakeDao.insertLine(completed)
+        fakeDao.insertLine(later)
+        val insertedId = viewModel.insertSymbolicCellAfter(completed.id, completed.expression)
+        val result = fakeDao.getLinesForFileSync(file.id)
+        assertEquals(listOf(completed.id, insertedId, later.id), result.map { it.id })
+        assertEquals(completed.result, result.first().result)
+        assertEquals(completed.resultLatex, result.first().resultLatex)
+        assertEquals("", result[1].expression)
+        assertEquals("4", result.last().result)
+        viewModel.updateLineInternal(result.first().copy(expression = "1/3"))
+        val edited = fakeDao.getLinesForFileSync(file.id)
+        assertEquals("", edited.first().result)
+        assertNull(edited.first().resultLatex)
+        assertEquals("4", edited.last().result)
+    }
+
+    @Test
     fun `initial setup sets up lines and file`() = runTest {
         fakeDao.insertFile(FileEntity(id = 1L, name = "TestFile"))
         fakeDao.insertLine(LineEntity(id = 1L, fileId = 1L, expression = "1+1", sortOrder = 0))

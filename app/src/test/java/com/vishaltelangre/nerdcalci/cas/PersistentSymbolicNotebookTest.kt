@@ -34,14 +34,31 @@ class PersistentSymbolicNotebookTest {
         assertEquals(2, calls)
     }
 
-    @Test fun editDeleteAndExplicitResetReplay() {
+    @Test fun editDeleteAndExplicitResetHaveInteractiveSemantics() {
         val notebook = PersistentSymbolicNotebook(::factory)
-        notebook.run(lines("a", "b"))
-        assertEquals(listOf("1:c", "2:b"), notebook.run(lines("c", "b")).map { it.result })
-        assertEquals(listOf("1:b"), notebook.run(lines("b")).map { it.result })
-        notebook.run(lines("b"), forceRestart = true)
-        assertEquals(4, starts)
+        val original = lines("a", "b")
+        notebook.run(original)
+        val edited = original.map { if (it.id == 1L) it.copy(expression = "c") else it }
+        assertEquals(listOf("3:c", "2:b"), notebook.run(edited).map { it.result })
+        assertEquals(listOf("2:b"), notebook.run(listOf(edited.last())).map { it.result })
+        assertEquals(1, starts)
+        assertEquals(3, calls)
+        assertEquals("4:b", notebook.run(listOf(edited.last()), cellId = 2L).single().result)
+        assertEquals("5:b", notebook.run(listOf(edited.last()), forceAll = true).single().result)
+        assertEquals("1:b", notebook.run(listOf(edited.last()), forceRestart = true).single().result)
+        assertEquals(2, starts)
         assertEquals(6, calls)
+    }
+
+    @Test fun insertionDoesNotReplayUnchangedCells() {
+        val notebook = PersistentSymbolicNotebook(::factory)
+        val original = lines("a", "b")
+        notebook.run(original)
+        val inserted = original.first().copy(id = 3L, expression = "c")
+        val results = notebook.run(listOf(original.first(), inserted, original.last()))
+        assertEquals(listOf("1:a", "3:c", "2:b"), results.map { it.result })
+        assertEquals(1, starts)
+        assertEquals(3, calls)
     }
 
     @Test fun failureDropsSession() {

@@ -4,50 +4,43 @@ import com.vishaltelangre.nerdcalci.data.local.entities.LineEntity
 import org.json.JSONObject
 
 /**
- * Reuse a live session only when the executable expressions from the last
- * successful run form an exact prefix of the current notebook. Blank rows
- * do not consume history entries. All access is serialized by the caller.
+ * Interactive notebook kernel: cell edits do not undo definitions or history.
+ * Run evaluates new/changed cells in document order; explicit cell/all commands
+ * can repeat unchanged expressions. Only reset, eviction or a bridge failure
+ * destroys the live kernel. All access is serialized by the caller.
  */
 class PersistentSymbolicNotebook(private val createKernel: () -> (String) -> JSONObject) {
     private var execute: ((String) -> JSONObject)? = null
-    private var previous: List<LineEntity> = emptyList()
+    private val evaluated = mutableMapOf<Long, LineEntity>()
 
-    fun run(lines: List<LineEntity>, forceRestart: Boolean = false): List<LineEntity> {
-        val expressions = lines.filterNot { it.expression.isBlank() }.map { it.expression }
-        if (expressions.isEmpty()) {
-            invalidate()
-            return lines.map { it.copy(result = "", resultLatex = null, resultDiagnostics = null) }
-        }
+    fun run(
+        lines: List<LineEntity>,
+        forceRestart: Boolean = false,
+        forceAll: Boolean = false,
+        cellId: Long? = null
+    ): List<LineEntity> {
+        require(cellId == null || (!forceAll && !forceRestart))
+        if (forceRestart) invalidate()
+        evaluated.keys.retainAll(lines.map { it.id }.toSet())
         try {
-            val canAppend = !forceRestart && execute != null &&
-                previous.size <= expressions.size &&
-                previous.indices.all { previous[it].expression == expressions[it] }
-            if (!canAppend) {
-                invalidate()
-                execute = createKernel()
-            }
-            val kernel = checkNotNull(execute)
-            val evaluated = previous.toMutableList()
-            var index = 0
-            val results = lines.map { line ->
-                if (line.expression.isBlank()) return@map line.copy(result = "", resultLatex = null, resultDiagnostics = null)
-                val result = if (index < previous.size) {
-                    previous[index].let { cached ->
-                        line.copy(result = cached.result, resultLatex = cached.resultLatex,
-                            resultDiagnostics = cached.resultDiagnostics)
-                    }
-                } else {
-                    SymbolicNotebookEvaluator.evaluate(listOf(line), kernel).single().also {
-                        evaluated.add(it)
-                    }
+            return lines.map { line ->
+                if (line.expression.isBlank()) {
+                    evaluated.remove(line.id)
+                    return@map line.copy(result = "", resultLatex = null, resultDiagnostics = null)
                 }
-                index++
-                result
+                if (cellId != null && line.id != cellId) return@map line
+                val cached = evaluated[line.id]
+                if (!forceAll && !forceRestart && cellId == null && cached?.expression == line.expression) {
+                    return@map line.copy(result = cached.result, resultLatex = cached.resultLatex,
+                        resultDiagnostics = cached.resultDiagnostics)
+                }
+                val kernel = execute ?: createKernel().also { execute = it }
+                SymbolicNotebookEvaluator.evaluate(listOf(line), kernel).single().also {
+                    evaluated[line.id] = it
+                }
             }
-            previous = evaluated.toList()
-            return results
         } catch (e: Throwable) {
-            // A partially executed run cannot be safely resumed.
+            // A bridge failure may have left partially mutated definitions.
             invalidate()
             throw e
         }
@@ -55,7 +48,7 @@ class PersistentSymbolicNotebook(private val createKernel: () -> (String) -> JSO
 
     private fun invalidate() {
         execute = null
-        previous = emptyList()
+        evaluated.clear()
     }
 }
 
