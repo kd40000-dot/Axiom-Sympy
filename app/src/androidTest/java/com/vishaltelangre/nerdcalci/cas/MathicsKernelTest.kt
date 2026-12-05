@@ -27,4 +27,26 @@ class MathicsKernelTest {
         org.junit.Assert.assertTrue(result.getJSONArray("out").length() > 0)
         assertEquals("4", kernel.evaluate("2+2").getString("result"))
     }
+    @Test
+    fun solvesInitialAndBoundaryConditions() {
+        val kernel = MathicsKernel(InstrumentationRegistry.getInstrumentation().targetContext)
+        val logistic = kernel.evaluate("s = DSolve[{B'[t] == r B[t] (1-B[t]/100), B[0] == 10}, B[t], t]")
+        assertEquals(logistic.toString(), 0, logistic.getJSONArray("out").length())
+        org.junit.Assert.assertFalse(logistic.isNull("latex"))
+        assertEquals("True", kernel.evaluate("Simplify[(B[t] /. s[[1]]) == 100/(1+9 Exp[-r t])]").getString("result"))
+        assertEquals("10", kernel.evaluate("Simplify[B[t] /. s[[1]] /. t->0]").getString("result"))
+        kernel.evaluate("q = DSolve[{y''[x] == 0, y[0] == 2, y'[0] == 3},y[x],x]")
+        assertEquals("True", kernel.evaluate("Simplify[(y[x] /. q[[1]]) == 2+3x]").getString("result"))
+        kernel.evaluate("b = DSolve[{y''[x] == 0, y[0] == 1, y[2] == 5},y,x]")
+        assertEquals("7", kernel.evaluate("Simplify[(y /. b[[1]])[3]]").getString("result"))
+    }
+
+    @Test
+    fun solvesCoupledSystem() {
+        val kernel = MathicsKernel(InstrumentationRegistry.getInstrumentation().targetContext)
+        val result = kernel.evaluate("s = DSolve[{u'[t] == v[t], v'[t] == -u[t], u[0] == 1, v[0] == 0}, {u[t],v[t]},t]")
+        assertEquals(result.toString(), 0, result.getJSONArray("out").length())
+        assertEquals("True", kernel.evaluate("Simplify[(u[t] /. s[[1]]) == Cos[t]]").getString("result"))
+        assertEquals("True", kernel.evaluate("Simplify[(v[t] /. s[[1]]) == -Sin[t]]").getString("result"))
+    }
 }

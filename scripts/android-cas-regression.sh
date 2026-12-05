@@ -39,7 +39,7 @@ run_case() {
 run_case text-only "$package.LogisticNotebookRegressionTest#textOnly" 1
 run_case generate-latex "$package.LogisticNotebookRegressionTest#generateLatex" 1
 run_case render-latex "$package.LogisticNotebookRegressionTest#renderLatex" 1
-run_case baseline "$package.MathicsKernelTest,$package.SymbolicNotebookEvaluatorTest,$package.SymbolicLatexOutputTest" 5
+run_case baseline "$package.MathicsKernelTest,$package.SymbolicNotebookEvaluatorTest,$package.SymbolicLatexOutputTest" 7
 
 cat "$out/summary.txt"
 cat "$out/"*-instrumentation.log > instrumentation.log

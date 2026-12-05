@@ -8,7 +8,13 @@ from mathics.session import MathicsSession
 from mathics.core.evaluation import Evaluation
 from mathics.core.load_builtin import import_and_load_builtins
 
-run_on_worker(import_and_load_builtins)
+def _initialize_builtins():
+    from axiom_dsolve import install
+    install()
+    import_and_load_builtins()
+
+
+run_on_worker(_initialize_builtins)
 
 
 class NotebookEvaluation(Evaluation):

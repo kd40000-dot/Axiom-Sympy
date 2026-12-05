@@ -103,6 +103,33 @@ class KernelTest(unittest.TestCase):
         self.assertTrue(result["out"])
         self.assertEqual(self.evaluate("2+2")["result"], "4")
 
+    def test_dsolve_logistic_initial_condition(self):
+        result = self.evaluate("s = DSolve[{B'[t] == r B[t] (1-B[t]/100), B[0] == 10}, B[t], t]")
+        self.assertFalse(result["out"], result)
+        self.assertTrue(result["latex"], result)
+        self.assertEqual(self.evaluate("Simplify[(B[t] /. s[[1]]) == 100/(1+9 Exp[-r t])]")["result"], "True")
+        self.assertEqual(self.evaluate("Simplify[B[t] /. s[[1]] /. t->0]")["result"], "10")
+
+    def test_dsolve_derivative_and_boundary_conditions(self):
+        self.evaluate("s = DSolve[{y''[x] == 0, y[0] == 2, y'[0] == 3}, y[x], x]")
+        self.assertEqual(self.evaluate("Simplify[(y[x] /. s[[1]]) == 2+3x]")["result"], "True")
+        self.evaluate("q = DSolve[{y''[x] == 0, y[0] == 1, 5 == y[2]}, y, x]")
+        self.assertEqual(self.evaluate("Simplify[(y /. q[[1]])[3]]")["result"], "7")
+
+    def test_dsolve_coupled_system(self):
+        result = self.evaluate("s = DSolve[{u'[t] == v[t], v'[t] == -u[t], u[0] == 1, v[0] == 0}, {u[t],v[t]}, t]")
+        self.assertFalse(result["out"], result)
+        self.assertEqual(self.evaluate("Simplify[(u[t] /. s[[1]]) == Cos[t]]")["result"], "True")
+        self.assertEqual(self.evaluate("Simplify[(v[t] /. s[[1]]) == -Sin[t]]")["result"], "True")
+
+    def test_dsolve_scalar_ode_and_invalid_condition(self):
+        result = self.evaluate("DSolve[y''[x] == 0,y[x],x]")
+        self.assertFalse(result["out"], result)
+        self.assertIn("C[1]", result["result"])
+        result = self.evaluate("DSolve[{y'[x] == y[x], y[0] == 1, y[0] == 2}, y[x], x]")
+        self.assertTrue(result["out"], result)
+        self.assertEqual(self.evaluate("2+2")["result"], "4")
+
 
 if __name__ == "__main__":
     unittest.main()
