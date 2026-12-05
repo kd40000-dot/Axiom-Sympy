@@ -2,6 +2,9 @@
 import json
 
 from mathics.session import MathicsSession
+from mathics.core.load_builtin import import_and_load_builtins
+
+import_and_load_builtins()
 
 
 class Kernel:

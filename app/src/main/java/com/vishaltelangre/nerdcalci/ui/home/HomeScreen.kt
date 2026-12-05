@@ -113,7 +113,8 @@ fun HomeScreen(
     autoOpenFileId: Long?,
     isAutoOpenReady: Boolean,
     suppressAutoOpenScratchpad: Boolean = false,
-    showScratchpad: Boolean = true
+    showScratchpad: Boolean = true,
+    onSymbolicClick: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val files by viewModel.allFiles.collectAsState(initial = null)
@@ -247,6 +248,7 @@ fun HomeScreen(
                         }
                     },
                     actions = {
+                        if (onSymbolicClick != null) TextButton(onClick = onSymbolicClick) { Text("CAS") }
                         if (syncEnabled) {
                             IconButton(
                                 onClick = { viewModel.syncFiles(context) },
@@ -298,6 +300,7 @@ fun HomeScreen(
                 CenterAlignedTopAppBar(
                     title = { Text(appName, color = MaterialTheme.colorScheme.onSurface) },
                     actions = {
+                        if (onSymbolicClick != null) TextButton(onClick = onSymbolicClick) { Text("CAS") }
                         if (syncEnabled) {
                             IconButton(
                                 onClick = { viewModel.syncFiles(context) },

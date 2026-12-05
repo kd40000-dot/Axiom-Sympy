@@ -79,7 +79,7 @@ android {
 
 chaquopy {
     defaultConfig {
-        version = "3.11"
+        version = "3.10"
         pip { install("-r", "requirements-mathics.txt") }
         extractPackages("mathics", "mathics_scanner")
     }
