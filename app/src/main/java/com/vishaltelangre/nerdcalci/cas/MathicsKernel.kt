@@ -40,6 +40,9 @@ class MathicsKernel(context: Context) {
     }
 
     @Synchronized
+    fun workerInfo(): JSONObject = JSONObject(session.callAttr("worker_info").toString())
+
+    @Synchronized
     fun reset() {
         session.callAttr("reset")
     }

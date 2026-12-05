@@ -1,5 +1,7 @@
 import json
 import unittest
+import threading
+from axiom_worker import run_on_worker
 from mathics.session import MathicsSession
 
 from axiom_kernel import Kernel
@@ -80,6 +82,25 @@ class KernelTest(unittest.TestCase):
                 self.assertIn("result", result)
                 self.assertIn("latex", result)
                 self.assertIn("out", result)
+        self.assertEqual(self.evaluate("2+2")["result"], "4")
+
+    def test_worker_is_persistent_and_propagates_errors(self):
+        caller = threading.get_ident()
+        first = json.loads(self.kernel.worker_info())
+        self.assertNotEqual(caller, first["thread"])
+        self.assertEqual(self.evaluate("2+2")["result"], "4")
+        self.kernel.reset()
+        self.assertEqual(first["thread"], json.loads(self.kernel.worker_info())["thread"])
+        with self.assertRaisesRegex(ValueError, "worker test"):
+            def fail():
+                raise ValueError("worker test")
+            run_on_worker(fail)
+        self.assertEqual(self.evaluate("3+3")["result"], "6")
+
+    def test_recursive_definition_does_not_kill_kernel(self):
+        self.evaluate("f[x_] := f[x+1]")
+        result = self.evaluate("f[0]")
+        self.assertTrue(result["out"])
         self.assertEqual(self.evaluate("2+2")["result"], "4")
 
 

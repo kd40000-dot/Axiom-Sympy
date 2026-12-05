@@ -19,4 +19,12 @@ class MathicsKernelTest {
         kernel.reset()
         assertEquals("False", kernel.evaluate("ValueQ[f[2]]").getString("result"))
     }
+    @Test
+    fun recursionLimitDoesNotCrashProcess() {
+        val kernel = MathicsKernel(InstrumentationRegistry.getInstrumentation().targetContext)
+        kernel.evaluate("f[x_] := f[x+1]")
+        val result = kernel.evaluate("f[0]")
+        org.junit.Assert.assertTrue(result.getJSONArray("out").length() > 0)
+        assertEquals("4", kernel.evaluate("2+2").getString("result"))
+    }
 }

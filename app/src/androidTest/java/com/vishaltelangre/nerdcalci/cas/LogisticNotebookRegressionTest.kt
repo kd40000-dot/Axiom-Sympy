@@ -25,6 +25,8 @@ class LogisticNotebookRegressionTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         Log.i("AxiomRegression", "Creating kernel (latex=$includeLatex, render=$renderLatex)")
         val kernel = MathicsKernel(context)
+        val worker = kernel.workerInfo()
+        Log.i("AxiomRegression", "Python worker: $worker")
         val expressions = listOf(
             "clear[\"Global\"]",
             "(* K = 100 *)",
@@ -41,7 +43,7 @@ class LogisticNotebookRegressionTest {
             val response = if (includeLatex) kernel.evaluate(expression) else kernel.evaluateText(expression)
             assertTrue(response.has("result"))
             assertTrue(response.has("latex"))
-            Log.i("AxiomRegression", "Line $line: evaluation returned")
+            Log.i("AxiomRegression", "Line $line: evaluation returned: ${response.optString("result").take(500)}")
             if (!includeLatex) assertTrue(response.isNull("latex"))
             if (renderLatex && !response.isNull("latex")) {
                 Log.i("AxiomRegression", "Line $line: rendering starting")
@@ -52,6 +54,7 @@ class LogisticNotebookRegressionTest {
         }
         assertEquals("4", if (includeLatex) kernel.evaluate("2+2").getString("result")
             else kernel.evaluateText("2+2").getString("result"))
+        assertEquals(worker.getLong("thread"), kernel.workerInfo().getLong("thread"))
         Log.i("AxiomRegression", "Notebook finished; kernel remains responsive")
     }
 }

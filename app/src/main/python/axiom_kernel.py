@@ -1,11 +1,14 @@
 """A local Wolfram-language session. Only execute explicitly trusted user input."""
 import json
+import sys
+from threading import get_ident
+from axiom_worker import run_on_worker
 
 from mathics.session import MathicsSession
 from mathics.core.evaluation import Evaluation
 from mathics.core.load_builtin import import_and_load_builtins
 
-import_and_load_builtins()
+run_on_worker(import_and_load_builtins)
 
 
 class NotebookEvaluation(Evaluation):
@@ -24,6 +27,9 @@ class Kernel:
         self.reset()
 
     def evaluate(self, expression, include_latex=True):
+        return run_on_worker(lambda: self._evaluate(expression, include_latex))
+
+    def _evaluate(self, expression, include_latex):
         # Mathics supports several output formats from the same evaluated
         # expression. This retains In/Out history and never runs the input twice.
         result = self.session.evaluate_as_in_cli(
@@ -35,7 +41,16 @@ class Kernel:
         data["result"] = output.get("text") if isinstance(output, dict) else output
         return json.dumps(data, ensure_ascii=False)
 
+    def worker_info(self):
+        return run_on_worker(lambda: json.dumps({
+            "thread": get_ident(),
+            "python_recursion_limit": sys.getrecursionlimit(),
+        }))
+
     def reset(self):
+        run_on_worker(self._reset)
+
+    def _reset(self):
         self.session = MathicsSession(catch_interrupt=True)
         self.session.evaluation = NotebookEvaluation(
             definitions=self.session.definitions, catch_interrupt=True
