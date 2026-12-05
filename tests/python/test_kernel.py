@@ -1,5 +1,7 @@
 import json
 import unittest
+import time
+from mathics.session import MathicsSession
 
 from axiom_kernel import Kernel
 
@@ -31,6 +33,32 @@ class KernelTest(unittest.TestCase):
         self.assertEqual(json.loads(other.evaluate("ValueQ[a]"))["result"], "False")
         self.kernel.reset()
         self.assertEqual(self.evaluate("ValueQ[a]")["result"], "False")
+
+    def test_warm_session_is_pristine(self):
+        self.evaluate("a = 42")
+        self.evaluate("f[x_] := x^2")
+        self.evaluate("Unprotect[Pi]; Pi = 3; Protect[Pi]")
+        self.evaluate('Begin["ChangedContext\`"]')
+        fresh = Kernel()
+        def eval_fresh(expression):
+            return json.loads(fresh.evaluate(expression))["result"]
+        self.assertEqual(eval_fresh("ValueQ[a]"), "False")
+        self.assertEqual(eval_fresh("f[2]"), "f[2]")
+        self.assertEqual(eval_fresh("Pi"), "Pi")
+        self.assertEqual(eval_fresh('$Context == "Global\`"'), "True")
+        fresh.reset()
+        self.assertEqual(eval_fresh("$Line"), MathicsSession(catch_interrupt=True).evaluate_as_in_cli("$Line", form="text").get_data()["result"])
+        self.assertEqual(eval_fresh("1/3 + 1/6 == 1/2"), "True")
+
+    def test_warm_start_timing(self):
+        start = time.perf_counter()
+        cold = MathicsSession(catch_interrupt=True)
+        cold_seconds = time.perf_counter() - start
+        start = time.perf_counter()
+        warm = Kernel()
+        warm_seconds = time.perf_counter() - start
+        self.assertEqual(json.loads(warm.evaluate("2+2"))["result"], "4")
+        print(f"Mathics initialization: full={cold_seconds:.3f}s warm={warm_seconds:.3f}s")
 
 
 if __name__ == "__main__":
