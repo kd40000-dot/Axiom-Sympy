@@ -1324,7 +1324,7 @@ fun CalculatorScreen(
             val evaluationDigits = cellEvaluationLabels.values.maxOfOrNull {
                 it.kernel.number.toString().length
             } ?: 1
-            val numberWidth = digitWidth * (if (isSymbolic) evaluationDigits + 6 else maxLineDigits)
+            val numberWidth = digitWidth * (if (isSymbolic) evaluationDigits + 2 else maxLineDigits)
             val gutterOffset = 16.dp + numberWidth // 8dp start + 8dp end padding
 
             // Full-height vertical dividers as background
@@ -2294,7 +2294,7 @@ private fun LineRow(
                     .width(numberWidth)
             ) {
                 Text(
-                    text = if (isSymbolic) evaluationLabel?.let { "In[${it.number}]:=" } ?: " " else lineNumber.toString(),
+                    text = if (isSymbolic) evaluationLabel?.let { "[${it.number}]" } ?: " " else lineNumber.toString(),
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontFamily = FiraCodeFamily,
                         color = if (isActiveSymbolicCell) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
@@ -2597,7 +2597,6 @@ private fun LineRow(
                         line = line,
                         fontSize = editorFontSize,
                         enabled = !isInSelectionMode,
-                        evaluationNumber = evaluationLabel?.takeIf { it.hasOutput }?.number,
                         onCopy = onCopyResult
                     )
                 }
