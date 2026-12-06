@@ -587,6 +587,7 @@ fun CalculatorScreen(
     val symbolicKeys by viewModel.symbolicNotebookKeys.collectAsState(initial = emptySet())
     val runningSymbolic by viewModel.runningSymbolicFile.collectAsState()
     val symbolicNotice by viewModel.symbolicNotice.collectAsState()
+    val lastSymbolicRun by viewModel.lastSymbolicRun.collectAsState()
     val isSymbolic = currentFile?.let { !it.isGlobal && it.syncId in symbolicKeys } == true
     val isRunning = runningSymbolic == fileId
     val isLocked = currentFile?.isLocked ?: false
@@ -618,8 +619,11 @@ fun CalculatorScreen(
     }
 
     // Track which line is currently focused by the user
-    var currentlyFocusedLineId by remember { mutableStateOf<Long?>(null) }
+    var currentlyFocusedLineId by remember(fileId) { mutableStateOf<Long?>(null) }
     var lastFocusedSymbolicCellId by remember(fileId) { mutableStateOf<Long?>(null) }
+    val activeSymbolicCellId = (currentlyFocusedLineId ?: lastFocusedSymbolicCellId)
+        ?.takeIf { id -> lines.any { it.id == id } }
+    val activeSymbolicCell = lines.firstOrNull { it.id == activeSymbolicCellId }
 
     // Individual multi-select state
     var selectedIndices by remember(fileId) { mutableStateOf(emptySet<Int>()) }
@@ -847,7 +851,13 @@ fun CalculatorScreen(
                             }
                         } else {
                             if (isSymbolic) {
-                                TextButton(onClick = { viewModel.runSymbolicNotebook(context, fileId) }, enabled = !isLocked && runningSymbolic == null) { Text(if (isRunning) "Running" else "Run") }
+                                TextButton(
+                                    onClick = {
+                                        activeSymbolicCellId?.let { viewModel.runSymbolicNotebook(context, fileId, cellId = it) }
+                                    },
+                                    enabled = !isLocked && runningSymbolic == null &&
+                                        activeSymbolicCell?.expression?.isNotBlank() == true
+                                ) { Text(if (isRunning) "Running" else "Run") }
                             }
                             if (!isLocked && !isRunning) {
                                 IconButton(
@@ -900,7 +910,7 @@ fun CalculatorScreen(
                                     .navigationBarsPadding()
                             ) {
                                 if (isSymbolic) {
-                                    val focusedId = currentlyFocusedLineId ?: lastFocusedSymbolicCellId
+                                    val focusedId = activeSymbolicCellId
                                     DropdownMenuItem(
                                         text = { Text("Run current cell") },
                                         enabled = !isLocked && runningSymbolic == null &&
@@ -1417,6 +1427,8 @@ fun CalculatorScreen(
                         showSuggestions = effectiveShowSuggestions && !isSymbolic,
                         isLocked = isLocked || isRunning,
                         isSymbolic = isSymbolic,
+                        isActiveSymbolicCell = isSymbolic && line.id == activeSymbolicCellId,
+                        isLatestSymbolicResult = currentFile?.syncId?.let { lastSymbolicRun[it]?.get(line.cellKey) } == line,
                         precision = precision,
                         regionCode = regionCode,
                         editorFontSize = editorFontSize,
@@ -1809,7 +1821,9 @@ private fun LineRow(
     onLongPressLineNumber: () -> Unit,
     onTapRow: () -> Unit,
     onPasteLines: (Int, String, List<String>, String) -> Unit,
-    isSymbolic: Boolean = false
+    isSymbolic: Boolean = false,
+    isActiveSymbolicCell: Boolean = false,
+    isLatestSymbolicResult: Boolean = false
 ) {
     // Add leading space for backspace detection trick (but not for first line)
     // This allows us to capture backspace even when TextField is at the start of original text
@@ -2249,7 +2263,11 @@ private fun LineRow(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (isSymbolic) Modifier else Modifier.height(IntrinsicSize.Min))
-            .background(if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f) else Color.Transparent)
+            .background(when {
+                isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                isActiveSymbolicCell -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.14f)
+                else -> Color.Transparent
+            })
             .then(
                 if (isInSelectionMode) {
                     Modifier.clickable { onTapRow() }
@@ -2274,7 +2292,7 @@ private fun LineRow(
                     text = lineNumber.toString(),
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontFamily = FiraCodeFamily,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                        color = if (isActiveSymbolicCell) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                         fontSize = 12.sp
                     ),
                     textAlign = TextAlign.End,
@@ -2574,6 +2592,7 @@ private fun LineRow(
                         line = line,
                         fontSize = editorFontSize,
                         enabled = !isInSelectionMode,
+                        isLatestRun = isLatestSymbolicResult,
                         onCopy = onCopyResult
                     )
                 }

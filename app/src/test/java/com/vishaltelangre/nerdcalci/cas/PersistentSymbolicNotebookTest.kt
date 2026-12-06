@@ -24,64 +24,68 @@ class PersistentSymbolicNotebookTest {
         LineEntity(id = i.toLong() + 1, fileId = 1, sortOrder = i, expression = input)
     }
 
-    @Test fun appendAndBlankRowsReuseSession() {
+    @Test fun explicitWholeNotebookRunReevaluatesEveryNonblankCell() {
         val notebook = PersistentSymbolicNotebook(::factory)
-        assertEquals(listOf("1:a", ""), notebook.run(lines("a", "")).map { it.result })
-        assertEquals(listOf("1:a", "", "2:b"), notebook.run(lines("a", "", "b")).map { it.result })
+        val original = lines("a", "", "b")
+        assertEquals(listOf("1:a", "", "2:b"), notebook.run(original, forceAll = true).map { it.result })
+        assertEquals(listOf("3:a", "", "4:b"), notebook.run(original, forceAll = true).map { it.result })
         assertEquals(1, starts)
-        assertEquals(2, calls)
-        notebook.run(lines("a", "", "b"))
-        assertEquals(2, calls)
+        assertEquals(4, calls)
     }
 
-    @Test fun editDeleteAndExplicitResetHaveInteractiveSemantics() {
+    @Test fun activeCellAlwaysExecutesEvenWhenInputUnchanged() {
+        val notebook = PersistentSymbolicNotebook(::factory)
+        val original = notebook.run(lines("a", "b"), forceAll = true)
+        val first = notebook.run(original, cellId = 2L)
+        assertEquals(listOf("1:a", "3:b"), first.map { it.result })
+        val second = notebook.run(first, cellId = 2L)
+        assertEquals(listOf("1:a", "4:b"), second.map { it.result })
+        assertEquals(1, starts)
+        assertEquals(4, calls)
+    }
+
+    @Test fun selectedCellDoesNotReplayOtherDefinitionsOrTouchBlankRows() {
+        val notebook = PersistentSymbolicNotebook(::factory)
+        val original = notebook.run(lines("a", "b"), forceAll = true)
+        val inserted = LineEntity(id = 3, fileId = 1, sortOrder = 1, expression = "c")
+        val blank = LineEntity(id = 4, fileId = 1, sortOrder = 3, expression = "", result = "historical")
+        val results = notebook.run(listOf(original.first(), inserted, original.last(), blank), cellId = 3L)
+        assertEquals(listOf("1:a", "3:c", "2:b", "historical"), results.map { it.result })
+        assertEquals(3, calls)
+        assertEquals(1, starts)
+    }
+
+    @Test fun resetStartsNewSessionAndRunsAllCells() {
         val notebook = PersistentSymbolicNotebook(::factory)
         val original = lines("a", "b")
-        notebook.run(original)
-        val edited = original.map { if (it.id == 1L) it.copy(expression = "c") else it }
-        assertEquals(listOf("3:c", "2:b"), notebook.run(edited).map { it.result })
-        assertEquals(listOf("2:b"), notebook.run(listOf(edited.last())).map { it.result })
-        assertEquals(1, starts)
-        assertEquals(3, calls)
-        assertEquals("4:b", notebook.run(listOf(edited.last()), cellId = 2L).single().result)
-        assertEquals("5:b", notebook.run(listOf(edited.last()), forceAll = true).single().result)
-        assertEquals("1:b", notebook.run(listOf(edited.last()), forceRestart = true).single().result)
+        notebook.run(original, forceAll = true)
+        assertEquals(listOf("1:a", "2:b"), notebook.run(original, forceRestart = true).map { it.result })
         assertEquals(2, starts)
-        assertEquals(6, calls)
-    }
-
-    @Test fun insertionDoesNotReplayUnchangedCells() {
-        val notebook = PersistentSymbolicNotebook(::factory)
-        val original = lines("a", "b")
-        notebook.run(original)
-        val inserted = original.first().copy(id = 3L, expression = "c")
-        val results = notebook.run(listOf(original.first(), inserted, original.last()))
-        assertEquals(listOf("1:a", "3:c", "2:b"), results.map { it.result })
-        assertEquals(1, starts)
-        assertEquals(3, calls)
+        assertEquals(4, calls)
     }
 
     @Test fun failureDropsSession() {
         val notebook = PersistentSymbolicNotebook(::factory)
-        notebook.run(lines("a"))
+        notebook.run(lines("a"), forceAll = true)
         shouldFail = true
         try {
-            notebook.run(lines("a", "b"))
+            notebook.run(lines("a", "b"), forceAll = true)
             fail("Expected failure")
         } catch (_: IllegalStateException) {}
         shouldFail = false
-        assertEquals(listOf("1:a", "2:b"), notebook.run(lines("a", "b")).map { it.result })
+        assertEquals(listOf("1:a", "2:b"), notebook.run(lines("a", "b"), forceAll = true).map { it.result })
         assertEquals(2, starts)
     }
 
     @Test fun notebookIsolationAndEviction() {
         val cache = SymbolicNotebookSessions(2)
         val a = cache.get("a", ::factory)
-        a.run(lines("a"))
+        a.run(lines("a"), forceAll = true)
         val b = cache.get("b", ::factory)
-        assertEquals(listOf("1:b"), b.run(lines("b")).map { it.result })
+        assertEquals(listOf("1:b"), b.run(lines("b"), forceAll = true).map { it.result })
         assertSame(a, cache.get("a", ::factory))
         cache.get("c", ::factory)
+        assertEquals(setOf("a", "c"), cache.retainedKeys())
         assertNotSame(b, cache.get("b", ::factory))
     }
 }

@@ -1,0 +1,7 @@
+# Symbolic notebook execution
+
+Axiom alpha.27 follows the explicit current-cell evaluation model used by Mathematica. Tap a nonblank input cell to activate it, then use Run. The active cell is highlighted and remains the target after the keyboard closes. Run is disabled without a valid nonblank active cell. Each press executes the active expression, including unchanged inputs. The menu provides Run current cell, Run all (keep kernel), and Run from start (reset kernel).
+
+All cells in a notebook share a live session, but sessions are isolated between notebooks. Editing never implicitly runs code. Run all executes nonblank cells in document order; Run from start discards the old session first. No command silently reuses cached mathematical results. Axiom does not automatically evaluate dependencies or replay a notebook on a cold kernel; use Run from start or explicitly evaluate required definitions.
+
+Saved output stays visible until its own input changes or it is re-evaluated. Last run means a result matches the row committed by the latest successful evaluation batch in a retained session. Earlier result means a saved observation, not a verified value of the current kernel. Even a Last run label is not a proof of dependency freshness (later cells in a whole-notebook run may change definitions). This is conservative provenance rather than dependency tracking. Provenance is not backed up; reopened/restored/evicted notebook sessions do not claim their saved outputs were newly evaluated. Undo/redo restores notebook content and results, not kernel history.
