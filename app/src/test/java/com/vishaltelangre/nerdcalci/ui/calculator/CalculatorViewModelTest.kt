@@ -324,4 +324,65 @@ class CalculatorViewModelTest {
         assertEquals("z = 40", restoredLines[3].expression)
         assertEquals("30.0", restoredLines[2].result)
     }
+
+    @Test
+    fun `symbolic edit undo restores input and result rather than removing inserted cell`() = runTest {
+        val file = FileEntity(id = 10L, name = "Symbolic", isSymbolic = true)
+        fakeDao.insertFile(file)
+        val first = LineEntity(id = 101L, fileId = file.id, sortOrder = 0, expression = "1/2",
+            result = "1 / 2", resultLatex = "\\frac{1}{2}")
+        val last = LineEntity(id = 102L, fileId = file.id, sortOrder = 1, expression = "2+2", result = "4")
+        fakeDao.insertLine(first)
+        fakeDao.insertLine(last)
+        val insertedId = viewModel.insertSymbolicCellAfter(first.id, first.expression)
+        val inserted = fakeDao.getLineById(insertedId)!!
+        // Establish an evaluated initial cell, as in the device reproduction.
+        viewModel.updateLineInternal(inserted.copy(expression = "this is a tast"))
+        val initial = fakeDao.getLineById(insertedId)!!.copy(result = "a is tast this",
+            resultLatex = "aistastthis")
+        fakeDao.updateLine(initial)
+        viewModel.updateLineInternal(initial.copy(expression = "this is a test", version = initial.version + 1))
+        val edited = fakeDao.getLineById(insertedId)!!
+        assertEquals("", edited.result)
+        assertNull(edited.resultLatex)
+        assertEquals(3, fakeDao.getLinesForFileSync(file.id).size)
+        viewModel.undo(file.id)
+        testScheduler.advanceUntilIdle()
+        val undone = fakeDao.getLinesForFileSync(file.id)
+        assertEquals(3, undone.size)
+        assertEquals(initial, undone[1])
+        assertEquals(listOf(first.cellKey, inserted.cellKey, last.cellKey), undone.map { it.cellKey })
+        assertEquals("4", undone.last().result)
+        viewModel.redo(file.id)
+        testScheduler.advanceUntilIdle()
+        val redone = fakeDao.getLinesForFileSync(file.id)
+        assertEquals(3, redone.size)
+        assertEquals(edited, redone[1])
+        assertEquals("4", redone.last().result)
+        // New edits after undo invalidate redo, while selection-only echoes do not.
+        viewModel.undo(file.id)
+        testScheduler.advanceUntilIdle()
+        assertTrue(viewModel.canRedo.value[file.id] == true)
+        viewModel.updateLineInternal(fakeDao.getLineById(insertedId)!!)
+        assertTrue(viewModel.canRedo.value[file.id] == true)
+        viewModel.updateLineInternal(fakeDao.getLineById(insertedId)!!.copy(expression = "other"))
+        assertFalse(viewModel.canRedo.value[file.id] == true)
+    }
+
+    @Test
+    fun `symbolic text edit without insertion can be undone`() = runTest {
+        val file = FileEntity(id = 10L, name = "Symbolic", isSymbolic = true)
+        fakeDao.insertFile(file)
+        val original = LineEntity(id = 101L, fileId = file.id, sortOrder = 0,
+            expression = "x^2", result = "x^2", resultLatex = "x^2", resultDiagnostics = "saved diagnostic")
+        fakeDao.insertLine(original)
+        viewModel.updateLineInternal(original.copy(expression = "x^3"))
+        assertTrue(viewModel.canUndo.value[file.id] == true)
+        viewModel.undo(file.id)
+        testScheduler.advanceUntilIdle()
+        assertEquals(original, fakeDao.getLinesForFileSync(file.id).single())
+        viewModel.redo(file.id)
+        testScheduler.advanceUntilIdle()
+        assertEquals("x^3", fakeDao.getLinesForFileSync(file.id).single().expression)
+    }
 }

@@ -851,7 +851,12 @@ fun CalculatorScreen(
                             }
                             if (!isLocked && !isRunning) {
                                 IconButton(
-                                    onClick = { viewModel.undo(fileId, effectiveRationalMode) },
+                                    onClick = {
+                                        // The focused editor deliberately ignores database echoes.
+                                        // Leave editing before applying a document history operation.
+                                        focusManager.clearFocus(force = true)
+                                        viewModel.undo(fileId, effectiveRationalMode)
+                                    },
                                     enabled = canUndo
                                 ) {
                                     Icon(
@@ -862,7 +867,10 @@ fun CalculatorScreen(
                                 }
 
                                 IconButton(
-                                    onClick = { viewModel.redo(fileId, effectiveRationalMode) },
+                                    onClick = {
+                                        focusManager.clearFocus(force = true)
+                                        viewModel.redo(fileId, effectiveRationalMode)
+                                    },
                                     enabled = canRedo
                                 ) {
                                     Icon(

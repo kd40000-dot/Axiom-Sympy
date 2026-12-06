@@ -1091,7 +1091,11 @@ class CalculatorViewModel(
             // Save the user's current typing
             if (isSymbolic(updatedLine.fileId)) {
                 val current = dao.getLineById(updatedLine.id) ?: return@withLock
+                if (current.fileId != updatedLine.fileId || current.cellKey != updatedLine.cellKey) return@withLock
                 if (current.expression != updatedLine.expression) {
+                    // A symbolic text edit is a document operation in its own right.
+                    // Record the preceding input and historical output before clearing it.
+                    saveStateForUndo(current.fileId)
                     dao.updateLine(current.copy(expression = updatedLine.expression,
                         version = maxOf(current.version + 1, updatedLine.version),
                         result = "", resultLatex = null, resultDiagnostics = null))
