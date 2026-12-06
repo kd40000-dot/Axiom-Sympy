@@ -11,6 +11,8 @@ import org.json.JSONObject
  */
 class PersistentSymbolicNotebook(private val createKernel: () -> (String) -> JSONObject) {
     private var execute: ((String) -> JSONObject)? = null
+    var lastEvaluations: Map<String, KernelEvaluationLabel> = emptyMap()
+        private set
 
     fun run(
         lines: List<LineEntity>,
@@ -20,6 +22,8 @@ class PersistentSymbolicNotebook(private val createKernel: () -> (String) -> JSO
     ): List<LineEntity> {
         require(cellId == null || (!forceAll && !forceRestart))
         if (forceRestart) invalidate()
+        lastEvaluations = emptyMap()
+        val labels = linkedMapOf<String, KernelEvaluationLabel>()
         try {
             return lines.map { line ->
                 if (cellId != null && line.id != cellId) return@map line
@@ -27,8 +31,12 @@ class PersistentSymbolicNotebook(private val createKernel: () -> (String) -> JSO
                     return@map line.copy(result = "", resultLatex = null, resultDiagnostics = null)
                 }
                 val kernel = execute ?: createKernel().also { execute = it }
-                SymbolicNotebookEvaluator.evaluate(listOf(line), kernel).single()
-            }
+                SymbolicNotebookEvaluator.evaluate(listOf(line)) { expression ->
+                    kernel(expression).also { response ->
+                        KernelEvaluationLabel.fromResponse(response)?.let { labels[line.cellKey] = it }
+                    }
+                }.single()
+            }.also { lastEvaluations = labels.toMap() }
         } catch (e: Throwable) {
             // A bridge failure may have left partially mutated definitions.
             invalidate()
@@ -38,6 +46,7 @@ class PersistentSymbolicNotebook(private val createKernel: () -> (String) -> JSO
 
     private fun invalidate() {
         execute = null
+        lastEvaluations = emptyMap()
     }
 }
 

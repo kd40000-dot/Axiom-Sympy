@@ -587,7 +587,8 @@ fun CalculatorScreen(
     val symbolicKeys by viewModel.symbolicNotebookKeys.collectAsState(initial = emptySet())
     val runningSymbolic by viewModel.runningSymbolicFile.collectAsState()
     val symbolicNotice by viewModel.symbolicNotice.collectAsState()
-    val lastSymbolicRun by viewModel.lastSymbolicRun.collectAsState()
+    val evaluationLabels by viewModel.evaluationLabels.collectAsState()
+    val cellEvaluationLabels = currentFile?.syncId?.let { evaluationLabels[it] }.orEmpty()
     val isSymbolic = currentFile?.let { !it.isGlobal && it.syncId in symbolicKeys } == true
     val isRunning = runningSymbolic == fileId
     val isLocked = currentFile?.isLocked ?: false
@@ -1319,12 +1320,16 @@ fun CalculatorScreen(
             val digitWidth = with(LocalDensity.current) { digitWidthPx.toDp() }
 
             val maxLineDigits = lines.size.toString().length
-            val numberWidth = (digitWidth * maxLineDigits)
+            // Use the existing selectable gutter, sized for real evaluation labels.
+            val evaluationDigits = cellEvaluationLabels.values.maxOfOrNull {
+                it.kernel.number.toString().length
+            } ?: 1
+            val numberWidth = digitWidth * (if (isSymbolic) evaluationDigits + 6 else maxLineDigits)
             val gutterOffset = 16.dp + numberWidth // 8dp start + 8dp end padding
 
             // Full-height vertical dividers as background
             Row(modifier = Modifier.fillMaxSize()) {
-                if (effectiveShowLineNumbers) {
+                if (effectiveShowLineNumbers || isSymbolic) {
                     Box(modifier = Modifier.width(gutterOffset))
                     VerticalDivider(
                         modifier = Modifier.fillMaxHeight(),
@@ -1423,12 +1428,12 @@ fun CalculatorScreen(
                     LineRow(
                         line = line,
                         lineNumber = index + 1,
-                        showLineNumbers = effectiveShowLineNumbers,
+                        showLineNumbers = effectiveShowLineNumbers || isSymbolic,
                         showSuggestions = effectiveShowSuggestions && !isSymbolic,
                         isLocked = isLocked || isRunning,
                         isSymbolic = isSymbolic,
                         isActiveSymbolicCell = isSymbolic && line.id == activeSymbolicCellId,
-                        isLatestSymbolicResult = currentFile?.syncId?.let { lastSymbolicRun[it]?.get(line.cellKey) } == line,
+                        evaluationLabel = cellEvaluationLabels[line.cellKey]?.takeIf { it.matches(line) }?.kernel,
                         precision = precision,
                         regionCode = regionCode,
                         editorFontSize = editorFontSize,
@@ -1823,7 +1828,7 @@ private fun LineRow(
     onPasteLines: (Int, String, List<String>, String) -> Unit,
     isSymbolic: Boolean = false,
     isActiveSymbolicCell: Boolean = false,
-    isLatestSymbolicResult: Boolean = false
+    evaluationLabel: com.vishaltelangre.nerdcalci.cas.KernelEvaluationLabel? = null
 ) {
     // Add leading space for backspace detection trick (but not for first line)
     // This allows us to capture backspace even when TextField is at the start of original text
@@ -2289,7 +2294,7 @@ private fun LineRow(
                     .width(numberWidth)
             ) {
                 Text(
-                    text = lineNumber.toString(),
+                    text = if (isSymbolic) evaluationLabel?.let { "In[${it.number}]:=" } ?: " " else lineNumber.toString(),
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontFamily = FiraCodeFamily,
                         color = if (isActiveSymbolicCell) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
@@ -2592,7 +2597,7 @@ private fun LineRow(
                         line = line,
                         fontSize = editorFontSize,
                         enabled = !isInSelectionMode,
-                        isLatestRun = isLatestSymbolicResult,
+                        evaluationNumber = evaluationLabel?.takeIf { it.hasOutput }?.number,
                         onCopy = onCopyResult
                     )
                 }

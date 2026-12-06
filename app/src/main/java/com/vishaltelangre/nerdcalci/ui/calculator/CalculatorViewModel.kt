@@ -188,10 +188,9 @@ class CalculatorViewModel(
     // Mutex to ensure atomic recalculation cycles per fileId
     val symbolicNotebookKeys: Flow<Set<String>> = dao.observeSymbolicNotebookKeys().map { it.toSet() }
     private val symbolicSessions = com.vishaltelangre.nerdcalci.cas.SymbolicNotebookSessions()
-    // Ephemeral provenance, never persisted or inferred from stored output.
-    // Only the latest successful evaluation batch in each retained notebook session.
-    private val _lastSymbolicRun = MutableStateFlow<Map<String, Map<String, LineEntity>>>(emptyMap())
-    val lastSymbolicRun: StateFlow<Map<String, Map<String, LineEntity>>> = _lastSymbolicRun.asStateFlow()
+    // Real evaluation numbers are ephemeral and tied to the live notebook session.
+    private val _evaluationLabels = MutableStateFlow<Map<String, Map<String, com.vishaltelangre.nerdcalci.cas.CellEvaluationLabel>>>(emptyMap())
+    val evaluationLabels = _evaluationLabels.asStateFlow()
     private val _runningSymbolicFile = MutableStateFlow<Long?>(null)
     val runningSymbolicFile: StateFlow<Long?> = _runningSymbolicFile.asStateFlow()
     private val _symbolicNotice = MutableStateFlow<String?>(null)
@@ -209,7 +208,7 @@ class CalculatorViewModel(
                 if (file.isGlobal || file.isLocked || isSymbolic(file) == enabled) return@withLock
                 lastSymbolicEdit = null
                 symbolicSessions.discard(file.syncId)
-                _lastSymbolicRun.value = _lastSymbolicRun.value - file.syncId
+                _evaluationLabels.value = _evaluationLabels.value - file.syncId
                 val lines = dao.getLinesForFileSync(fileId)
                 val cleared = lines.map { it.copy(result = "", resultLatex = null, resultDiagnostics = null) }
                 val updated = if (enabled) cleared
@@ -256,11 +255,13 @@ class CalculatorViewModel(
                         val kernel = com.vishaltelangre.nerdcalci.cas.MathicsKernel(appContext)
                         kernel::evaluate
                     }
-                    // Any new evaluation can change definitions. Keep earlier output
-                    // as historical, not as evidence of a current kernel value.
-                    _lastSymbolicRun.value = (_lastSymbolicRun.value - file.syncId)
+                    _evaluationLabels.value = _evaluationLabels.value
                         .filterKeys { it in symbolicSessions.retainedKeys() }
                     if (cellId != null && lines.none { it.id == cellId && it.expression.isNotBlank() }) return@withLock
+                    val previousLabels = _evaluationLabels.value[file.syncId].orEmpty()
+                    // Clear on reset or any incomplete evaluation/commit. Never
+                    // show labels for an invalidated kernel or uncommitted output.
+                    _evaluationLabels.value = _evaluationLabels.value - file.syncId
                     val results = notebook.run(lines, forceRestart, forceAll, cellId)
                     val committed = results.zip(lines).map { (result, old) ->
                         if (result.result == old.result && result.resultLatex == old.resultLatex &&
@@ -268,9 +269,9 @@ class CalculatorViewModel(
                     }
                     val changed = committed.zip(lines).mapNotNull { (result, old) -> result.takeIf { it != old } }
                     if (changed.isNotEmpty()) dao.updateLines(fileId, changed, updateTimestamp = false)
-                    _lastSymbolicRun.value = _lastSymbolicRun.value + (file.syncId to
-                        committed.filter { it.expression.isNotBlank() && (cellId == null || it.id == cellId) }
-                            .associateBy { it.cellKey })
+                    _evaluationLabels.value = _evaluationLabels.value + (file.syncId to
+                        com.vishaltelangre.nerdcalci.cas.NotebookEvaluationLabels.afterRun(
+                            previousLabels, committed, notebook.lastEvaluations, cellId, forceRestart))
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1045,8 +1046,19 @@ class CalculatorViewModel(
     }
 
     private suspend fun restoreSnapshot(fileId: Long, snapshot: FileSnapshot, rationalMode: Boolean? = null) {
+        // Keep only labels for unchanged cells across a document-history operation.
+        val before = dao.getLinesForFileSync(fileId)
         dao.restoreLines(fileId, snapshot.lines)
-        if (isSymbolic(fileId)) return // Undo affects document, not kernel history.
+        val file = dao.getFileById(fileId)
+        if (isSymbolic(file)) {
+            val key = file!!.syncId
+            val retained = com.vishaltelangre.nerdcalci.cas.NotebookEvaluationLabels.retainMatching(
+                _evaluationLabels.value[key].orEmpty(), before)
+            _evaluationLabels.value = _evaluationLabels.value + (key to
+                com.vishaltelangre.nerdcalci.cas.NotebookEvaluationLabels.retainMatching(
+                    retained, dao.getLinesForFileSync(fileId)))
+            return // Undo affects document, not kernel history.
+        }
 
         // Recalculate everything and batch-write results in one transaction
         val allLines = dao.getLinesForFileSync(fileId)
@@ -1125,6 +1137,11 @@ class CalculatorViewModel(
                         version = maxOf(current.version + 1, updatedLine.version),
                         result = "", resultLatex = null, resultDiagnostics = null)
                     dao.updateLine(edited)
+                    val key = dao.getFileById(current.fileId)?.syncId
+                    if (key != null) {
+                        _evaluationLabels.value = _evaluationLabels.value + (key to
+                            (_evaluationLabels.value[key].orEmpty() - current.cellKey))
+                    }
                     lastSymbolicEdit = edited
                 }
                 return@withLock
@@ -1545,7 +1562,7 @@ class CalculatorViewModel(
 
         dao.deleteFile(file)
         symbolicSessions.discard(file.syncId)
-        _lastSymbolicRun.value = _lastSymbolicRun.value - file.syncId
+        _evaluationLabels.value = _evaluationLabels.value - file.syncId
         lastSymbolicEdit = null
         undoStacks.remove(fileId)
         redoStacks.remove(fileId)
@@ -1756,7 +1773,7 @@ class CalculatorViewModel(
                 } finally {
                     // Restored cells are historical snapshots, never a restored live kernel.
                     symbolicSessions.clear()
-                    _lastSymbolicRun.value = emptyMap()
+                    _evaluationLabels.value = emptyMap()
                     lastSymbolicEdit = null
                     undoStacks.clear()
                     redoStacks.clear()

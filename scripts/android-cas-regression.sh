@@ -57,7 +57,7 @@ run_case dsolve-simplify "$package.DSolveDiagnosticTest#simplify" 1 30
 run_case plain-simplify "$package.DSolveDiagnosticTest#plainSimplify" 1 30
 run_case notebook-migration "com.vishaltelangre.nerdcalci.data.local.NotebookModeMigrationTest" 1 60
 run_case cell-identity-migration "com.vishaltelangre.nerdcalci.data.local.CellIdentityMigrationTest" 1 60
-run_case explicit-cell-evaluation "$package.ExplicitCellEvaluationTest" 2 120
+run_case explicit-cell-evaluation "$package.ExplicitCellEvaluationTest" 3 120
 
 cat "$out/summary.txt"
 cat "$out/"*-instrumentation.log > instrumentation.log

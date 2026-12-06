@@ -26,6 +26,22 @@ class KernelTest(unittest.TestCase):
         self.assertEqual(self.evaluate("6*7")["result"], "42")
         self.assertEqual(self.evaluate("% + 1")["result"], "43")
 
+    def test_actual_evaluation_numbers_and_history(self):
+        first = self.evaluate("6*7")
+        n = first["evaluation_line"]
+        self.assertIsInstance(n, int)
+        self.assertEqual(n, first["line"])
+        suppressed = self.evaluate("a = 3;")
+        self.assertEqual(suppressed["evaluation_line"], n + 1)
+        self.assertIsNone(suppressed["result"])
+        comment = self.evaluate("(* just a comment *)")
+        self.assertIsNone(comment["evaluation_line"])
+        history = self.evaluate(f"Out[{n}]")
+        self.assertEqual(history["result"], "42")
+        self.assertEqual(history["evaluation_line"], n + 2)
+        self.kernel.reset()
+        self.assertEqual(self.evaluate("2+2")["evaluation_line"], n)
+
     def test_integration(self):
         self.assertEqual(self.evaluate("Integrate[x^2, {x, 0, 3}]")["result"], "9")
 

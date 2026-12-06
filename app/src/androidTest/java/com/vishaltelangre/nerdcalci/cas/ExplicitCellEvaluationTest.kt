@@ -46,4 +46,25 @@ class ExplicitCellEvaluationTest {
         assertEquals("3", notebook.run(second, cellId = 2)[1].result)
         assertEquals("1", notebook.run(second, forceRestart = true)[1].result)
     }
+
+    @Test fun labelsFollowRealHistoryIncludingSuppressedOutputAndReset() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val notebook = PersistentSymbolicNotebook {
+            val kernel = MathicsKernel(context)
+            kernel::evaluate
+        }
+        val a = LineEntity(id = 1, fileId = 1, sortOrder = 0, expression = "6*7")
+        val b = LineEntity(id = 2, fileId = 1, sortOrder = 1, expression = "a=3;")
+        val initial = notebook.run(listOf(a, b), forceAll = true)
+        val n = notebook.lastEvaluations[a.cellKey]!!.number
+        assertEquals(KernelEvaluationLabel(n, true), notebook.lastEvaluations[a.cellKey])
+        assertEquals(KernelEvaluationLabel(n + 1, false), notebook.lastEvaluations[b.cellKey])
+        val history = initial[1].copy(expression = "Out[$n]")
+        val refreshed = notebook.run(listOf(initial[0], history), cellId = 2)
+        assertEquals("42", refreshed[1].result)
+        assertEquals(KernelEvaluationLabel(n + 2, true), notebook.lastEvaluations[b.cellKey])
+        assertFalse(notebook.lastEvaluations.containsKey(a.cellKey))
+        notebook.run(listOf(a, b), forceRestart = true)
+        assertEquals(n, notebook.lastEvaluations[a.cellKey]!!.number)
+    }
 }

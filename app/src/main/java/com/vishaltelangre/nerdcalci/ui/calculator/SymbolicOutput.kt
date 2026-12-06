@@ -90,7 +90,7 @@ object SymbolicLatexRenderer {
 }
 
 @Composable
-internal fun SymbolicOutput(line: LineEntity, fontSize: Float, enabled: Boolean, isLatestRun: Boolean = false, onCopy: (String) -> Unit) {
+internal fun SymbolicOutput(line: LineEntity, fontSize: Float, enabled: Boolean, evaluationNumber: Long? = null, onCopy: (String) -> Unit) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val color = MaterialTheme.colorScheme.onSurface
@@ -104,12 +104,12 @@ internal fun SymbolicOutput(line: LineEntity, fontSize: Float, enabled: Boolean,
             .clickable(enabled = enabled, onClickLabel = "Copy result") { onCopy(line.result) }
             .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
-        Text(
-            if (isLatestRun) "Last run" else "Earlier result · rerun to refresh",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(bottom = 4.dp)
-        )
+        evaluationNumber?.let {
+            Text("Out[$it]=",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.padding(bottom = 4.dp))
+        }
         if (bitmap != null) {
             val width = with(density) { bitmap.width.toDp() }
             val height = with(density) { bitmap.height.toDp() }
