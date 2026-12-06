@@ -259,19 +259,25 @@ class CalculatorViewModel(
                         .filterKeys { it in symbolicSessions.retainedKeys() }
                     if (cellId != null && lines.none { it.id == cellId && it.expression.isNotBlank() }) return@withLock
                     val previousLabels = _evaluationLabels.value[file.syncId].orEmpty()
-                    // Clear on reset or any incomplete evaluation/commit. Never
-                    // show labels for an invalidated kernel or uncommitted output.
-                    _evaluationLabels.value = _evaluationLabels.value - file.syncId
-                    val results = notebook.run(lines, forceRestart, forceAll, cellId)
-                    val committed = results.zip(lines).map { (result, old) ->
-                        if (result.result == old.result && result.resultLatex == old.resultLatex &&
-                            result.resultDiagnostics == old.resultDiagnostics) old else result.copy(version = result.version + 1)
+                    // Ordinary evaluation keeps the previously committed labels visible.
+                    // Clearing the map here would temporarily collapse the notebook gutter.
+                    if (forceRestart) _evaluationLabels.value = _evaluationLabels.value - file.syncId
+                    try {
+                        val results = notebook.run(lines, forceRestart, forceAll, cellId)
+                        val committed = results.zip(lines).map { (result, old) ->
+                            if (result.result == old.result && result.resultLatex == old.resultLatex &&
+                                result.resultDiagnostics == old.resultDiagnostics) old else result.copy(version = result.version + 1)
+                        }
+                        val changed = committed.zip(lines).mapNotNull { (result, old) -> result.takeIf { it != old } }
+                        if (changed.isNotEmpty()) dao.updateLines(fileId, changed, updateTimestamp = false)
+                        _evaluationLabels.value = _evaluationLabels.value + (file.syncId to
+                            com.vishaltelangre.nerdcalci.cas.NotebookEvaluationLabels.afterRun(
+                                previousLabels, committed, notebook.lastEvaluations, cellId, forceRestart))
+                    } catch (failure: Throwable) {
+                        // Never leave labels attached to an incomplete evaluation or commit.
+                        _evaluationLabels.value = _evaluationLabels.value - file.syncId
+                        throw failure
                     }
-                    val changed = committed.zip(lines).mapNotNull { (result, old) -> result.takeIf { it != old } }
-                    if (changed.isNotEmpty()) dao.updateLines(fileId, changed, updateTimestamp = false)
-                    _evaluationLabels.value = _evaluationLabels.value + (file.syncId to
-                        com.vishaltelangre.nerdcalci.cas.NotebookEvaluationLabels.afterRun(
-                            previousLabels, committed, notebook.lastEvaluations, cellId, forceRestart))
                 }
             } catch (e: CancellationException) {
                 throw e

@@ -858,9 +858,9 @@ fun CalculatorScreen(
                                     },
                                     enabled = !isLocked && runningSymbolic == null &&
                                         activeSymbolicCell?.expression?.isNotBlank() == true
-                                ) { Text(if (isRunning) "Running" else "Run") }
+                                ) { Text("Run") }
                             }
-                            if (!isLocked && !isRunning) {
+                            if (!isLocked) {
                                 IconButton(
                                     onClick = {
                                         // The focused editor deliberately ignores database echoes.
@@ -868,12 +868,12 @@ fun CalculatorScreen(
                                         focusManager.clearFocus(force = true)
                                         viewModel.undo(fileId, effectiveRationalMode)
                                     },
-                                    enabled = canUndo
+                                    enabled = canUndo && !isRunning
                                 ) {
                                     Icon(
                                         Icons.AutoMirrored.Filled.Undo,
                                         "Undo",
-                                        tint = if (canUndo) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                                        tint = if (canUndo && !isRunning) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
 
@@ -882,12 +882,12 @@ fun CalculatorScreen(
                                         focusManager.clearFocus(force = true)
                                         viewModel.redo(fileId, effectiveRationalMode)
                                     },
-                                    enabled = canRedo
+                                    enabled = canRedo && !isRunning
                                 ) {
                                     Icon(
                                         Icons.AutoMirrored.Filled.Redo,
                                         "Redo",
-                                        tint = if (canRedo) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                                        tint = if (canRedo && !isRunning) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -1260,7 +1260,7 @@ fun CalculatorScreen(
                             if (isSymbolic) {
                                 WolframEditor.shortcuts.forEach { shortcut ->
                                     SymbolicShortcutButton(shortcut) { token ->
-                                        currentlyFocusedLineId?.let { lineId ->
+                                        currentlyFocusedLineId?.takeUnless { isRunning }?.let { lineId ->
                                             insertTextRequest = Pair(lineId, token)
                                         }
                                     }
@@ -1292,7 +1292,7 @@ fun CalculatorScreen(
                             val numbers = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
                             numbers.forEach { number ->
                                 ShortcutButton(text = number) {
-                                    currentlyFocusedLineId?.let { lineId ->
+                                    currentlyFocusedLineId?.takeUnless { isRunning }?.let { lineId ->
                                         insertTextRequest = Pair(lineId, number)
                                     }
                                 }
@@ -1430,7 +1430,8 @@ fun CalculatorScreen(
                         lineNumber = index + 1,
                         showLineNumbers = effectiveShowLineNumbers || isSymbolic,
                         showSuggestions = effectiveShowSuggestions && !isSymbolic,
-                        isLocked = isLocked || isRunning,
+                        isLocked = isLocked,
+                        isEvaluating = isRunning,
                         isSymbolic = isSymbolic,
                         isActiveSymbolicCell = isSymbolic && line.id == activeSymbolicCellId,
                         evaluationLabel = cellEvaluationLabels[line.cellKey]?.takeIf { it.matches(line) }?.kernel,
@@ -1785,6 +1786,7 @@ private fun LineRow(
     showLineNumbers: Boolean,
     showSuggestions: Boolean,
     isLocked: Boolean,
+    isEvaluating: Boolean,
     showPrecisionEllipsis: Boolean,
     precision: Int,
     regionCode: String,
@@ -2235,9 +2237,9 @@ private fun LineRow(
     }
 
     // Handle toolbar text insertion.
-    LaunchedEffect(insertTextRequest) {
+    LaunchedEffect(insertTextRequest, isEvaluating) {
         val token = insertTextRequest ?: return@LaunchedEffect
-        if (isLocked || isInSelectionMode) {
+        if (isLocked || isEvaluating || isInSelectionMode) {
             onInsertHandled()
             return@LaunchedEffect
         }
@@ -2329,9 +2331,16 @@ private fun LineRow(
                 BasicTextField(
                     value = textFieldValue,
                     enabled = !isInSelectionMode,
+                    // Changing readOnly during Run tears down the platform IME session.
+                    // Keep the focused editor writable to the IME, but gate document mutations.
                     readOnly = isLocked || isInSelectionMode,
                     onValueChange = { newValue ->
                         if (isLocked || isInSelectionMode || !isFocused) return@BasicTextField
+                        if (isEvaluating) {
+                            // Accept selection/composition-only changes, never an input mutation.
+                            if (newValue.text == textFieldValue.text) textFieldValue = newValue
+                            return@BasicTextField
+                        }
 
                         // Coerce selection to start at least at index 1 on non-first lines if the leading dummy space is present.
                         // This prevents swiping left on the spacebar (or other methods) from placing the cursor before the dummy space,
@@ -2464,6 +2473,7 @@ private fun LineRow(
                             }
                         }
                         .onKeyEvent { keyEvent ->
+                            if (isEvaluating) return@onKeyEvent true
                             // Only handle KEY_DOWN to avoid double triggering
                             if (keyEvent.type == KeyEventType.KeyDown) {
                                 when (keyEvent.key) {
@@ -2542,7 +2552,7 @@ private fun LineRow(
                     visualTransformation = if (isSymbolic) VisualTransformation.None else syntaxHighlightingTransformation,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
                     keyboardActions = KeyboardActions(onDone = {
-                        if (!enterHandled) {
+                        if (!isEvaluating && !enterHandled) {
                             enterHandled = true
                             val actualText = if (lineNumber > 1) textFieldValue.text.removePrefix(" ") else textFieldValue.text
                             val cursorInActual = if (lineNumber > 1) (textFieldValue.selection.start - 1).coerceAtLeast(0) else textFieldValue.selection.start
