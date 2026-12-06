@@ -16,7 +16,7 @@ object NotebookDatabase {
         val prefs = context.getSharedPreferences("nerdcalci_prefs", Context.MODE_PRIVATE)
         val keys = prefs.getStringSet("axiom.symbolicNotebooks", emptySet())?.toSet().orEmpty()
         return Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(*DatabaseMigrations.ALL_MIGRATIONS, DatabaseMigrations.migration11To12(keys))
+            .addMigrations(*DatabaseMigrations.ALL_MIGRATIONS, DatabaseMigrations.migration11To12(keys), DatabaseMigrations.MIGRATION_12_13)
             .build()
     }
 }

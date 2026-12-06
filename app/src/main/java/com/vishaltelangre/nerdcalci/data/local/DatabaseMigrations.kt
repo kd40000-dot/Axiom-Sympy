@@ -131,6 +131,15 @@ object DatabaseMigrations {
         }
     }
 
+    // Assign identities without modifying the existing local row IDs or cell contents.
+    val MIGRATION_12_13 = object : Migration(12, 13) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE lines ADD COLUMN cellKey TEXT NOT NULL DEFAULT ''")
+            db.execSQL("UPDATE lines SET cellKey = lower(hex(randomblob(16)))")
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_lines_cellKey ON lines(cellKey)")
+        }
+    }
+
     /**
      * Historical migrations in order. The context-specific 11→12 migration
      * is supplied by NotebookDatabase.

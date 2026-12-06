@@ -12,6 +12,7 @@ import com.vishaltelangre.nerdcalci.core.MathContext
 import com.vishaltelangre.nerdcalci.data.local.CalculatorDao
 import com.vishaltelangre.nerdcalci.data.local.entities.FileEntity
 import com.vishaltelangre.nerdcalci.data.local.entities.LineEntity
+import com.vishaltelangre.nerdcalci.data.local.entities.newCellKey
 import com.vishaltelangre.nerdcalci.data.sync.SyncManager
 import com.vishaltelangre.nerdcalci.utils.FilenameUtils
 import com.vishaltelangre.nerdcalci.utils.FileUtils
@@ -446,7 +447,10 @@ object BackupManager {
                     ConflictResolution.REPLACE_WITH_FILE_FROM_ZIP -> replacing = existing
                 }
             }
-            dao.restoreArchivedNotebook(restored, entry.lines, replacing)
+            val cells = if (restored.syncId != incoming.syncId) {
+                entry.lines.map { it.copy(cellKey = newCellKey()) }
+            } else entry.lines
+            dao.restoreArchivedNotebook(restored, cells, replacing)
             if (replacing == null) added++ else overwritten++
         }
         return RestoreResult(added + overwritten + skipped, overwritten, skipped, added)

@@ -34,7 +34,7 @@ data class FileEntity(
         childColumns = ["fileId"],
         onDelete = ForeignKey.CASCADE
     )],
-    indices = [Index(value = ["fileId"])]
+    indices = [Index(value = ["fileId"]), Index(value = ["cellKey"], unique = true)]
 )
 data class LineEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -44,8 +44,12 @@ data class LineEntity(
     val result: String = "",
     val version: Long = 0,
     val resultLatex: String? = null,
-    val resultDiagnostics: String? = null
+    val resultDiagnostics: String? = null,
+    @ColumnInfo(defaultValue = "''") val cellKey: String = newCellKey()
 )
+
+/** Globally unique, opaque 128-bit cell identity; unrelated to local row IDs. */
+fun newCellKey(): String = UUID.randomUUID().toString().replace("-", "")
 
 /**
  * Returns the file's tags as a list.

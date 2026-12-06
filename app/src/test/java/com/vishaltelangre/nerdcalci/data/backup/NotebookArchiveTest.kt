@@ -81,6 +81,9 @@ class NotebookArchiveTest {
         assertNotEquals(source.syncId, copy.syncId)
         assertEquals("Logistic Δ (1)", copy.name)
         assertTrue(copy.isSymbolic)
+        val copyCells = dao.getLinesForFileSync(copy.id)
+        assertTrue(copyCells.map { it.cellKey }.toSet().intersect(lines.map { it.cellKey }.toSet()).isEmpty())
+        assertEquals(lines.map { it.expression }, copyCells.map { it.expression })
         assertEquals(lines, dao.getLinesForFileSync(source.id))
     }
 
@@ -156,5 +159,27 @@ class NotebookArchiveTest {
             assertEquals(listOf(global), dao.files)
             assertEquals(listOf(lines.first()), dao.getLinesForFileSync(global.id))
         }
+    }
+
+    @Test fun versionOneArchiveAssignsFreshCellIdentities() {
+        val envelope = JSONObject(NotebookArchive.encode(entry))
+        val payload = JSONObject(envelope.getString("payload"))
+        val cells = payload.getJSONArray("cells")
+        for (i in 0 until cells.length()) cells.getJSONObject(i).remove("cellKey")
+        val raw = payload.toString()
+        val hash = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(raw.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        val legacy = envelope.put("version", 1).put("payload", raw).put("sha256", hash).toString()
+        val restored = NotebookArchive.decode(legacy)
+        assertEquals(lines.map { it.expression }, restored.lines.map { it.expression })
+        assertEquals(lines.size, restored.lines.map { it.cellKey }.toSet().size)
+        assertTrue(restored.lines.all { it.cellKey.matches(Regex("[0-9a-f]{32}")) })
+    }
+
+    @Test fun duplicateCellIdentityRejected() {
+        try {
+            NotebookArchive.encode(entry.copy(lines = listOf(lines[0], lines[1].copy(cellKey = lines[0].cellKey))))
+            fail("Expected duplicate identity rejection")
+        } catch (_: IllegalArgumentException) { }
     }
 }

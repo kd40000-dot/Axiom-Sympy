@@ -2,6 +2,7 @@ package com.vishaltelangre.nerdcalci.data.backup
 
 import com.vishaltelangre.nerdcalci.data.local.entities.FileEntity
 import com.vishaltelangre.nerdcalci.data.local.entities.LineEntity
+import com.vishaltelangre.nerdcalci.data.local.entities.newCellKey
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -22,7 +23,8 @@ data class NotebookArchiveEntry(
 object NotebookArchive {
     const val EXTENSION = ".axiom.json"
     private const val FORMAT = "axiom-notebook"
-    private const val VERSION = 1
+    private const val VERSION = 2
+    private val cellKeyPattern = Regex("[0-9a-f]{32}")
     private const val MAX_ENTRY_BYTES = 16 * 1024 * 1024
     internal const val MAX_ARCHIVE_BYTES = 128L * 1024 * 1024
     internal const val MAX_ENTRIES = 4096
@@ -37,9 +39,12 @@ object NotebookArchive {
         require(f.syncId.isNotBlank() && f.name.isNotBlank() && !f.isTemporary)
         require(!f.isGlobal || !f.isSymbolic)
         require(entry.lines.size <= MAX_CELLS)
+        require(entry.lines.all { cellKeyPattern.matches(it.cellKey) }) { "Invalid cell identity" }
+        require(entry.lines.map { it.cellKey }.toSet().size == entry.lines.size) { "Duplicate cell identity" }
         val cells = JSONArray()
         entry.lines.forEach { line ->
             cells.put(JSONObject().apply {
+                put("cellKey", line.cellKey)
                 put("expression", line.expression)
                 put("result", line.result)
                 put("latex", line.resultLatex ?: JSONObject.NULL)
@@ -79,7 +84,8 @@ object NotebookArchive {
 
     fun decode(text: String): NotebookArchiveEntry {
         val envelope = JSONObject(text)
-        require(envelope.requiredString("format") == FORMAT && envelope.getInt("version") == VERSION) {
+        val version = envelope.getInt("version")
+        require(envelope.requiredString("format") == FORMAT && version in 1..VERSION) {
             "Unsupported Axiom notebook archive format or version"
         }
         val raw = envelope.requiredString("payload")
@@ -112,9 +118,13 @@ object NotebookArchive {
                 result = cell.requiredString("result"),
                 resultLatex = cell.nullableString("latex"),
                 resultDiagnostics = cell.nullableString("diagnostics"),
-                version = cell.getLong("revision").also { require(it >= 0) }
+                version = cell.getLong("revision").also { require(it >= 0) },
+                cellKey = if (version == 1) newCellKey() else cell.requiredString("cellKey").also {
+                    require(cellKeyPattern.matches(it)) { "Invalid cell identity" }
+                }
             )
         }
+        require(lines.map { it.cellKey }.toSet().size == lines.size) { "Duplicate cell identity" }
         return NotebookArchiveEntry(file, lines)
     }
 
@@ -154,6 +164,8 @@ object NotebookArchive {
         require(entries.map { it.file.syncId }.toSet().size == entries.size) { "Duplicate notebook identity in archive" }
         require(entries.count { it.file.isGlobal } <= 1) { "Multiple global notebooks in archive" }
         require(entries.map { it.file.name }.toSet().size == entries.size) { "Duplicate notebook name in archive" }
+        val seen = HashSet<String>()
+        require(entries.all { notebook -> notebook.lines.all { seen.add(it.cellKey) } }) { "Duplicate cell identity across notebooks" }
         return entries
     }
 }

@@ -2,6 +2,7 @@ package com.vishaltelangre.nerdcalci.data.local
 
 import com.vishaltelangre.nerdcalci.data.local.entities.FileEntity
 import com.vishaltelangre.nerdcalci.data.local.entities.LineEntity
+import com.vishaltelangre.nerdcalci.data.local.entities.newCellKey
 import com.vishaltelangre.nerdcalci.utils.FilenameUtils
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -188,7 +189,7 @@ open class FakeCalculatorDao : CalculatorDao() {
         _files.value = _files.value + newFile
         
         val originalLines = getLinesForFileSync(fileId)
-        val newLines = originalLines.map { it.copy(id = 0L, fileId = newFile.id) }
+        val newLines = originalLines.map { it.copy(id = 0L, fileId = newFile.id, cellKey = newCellKey()) }
         internalInsertLines(newLines)
         return newFile.id
     }
@@ -220,7 +221,7 @@ open class FakeCalculatorDao : CalculatorDao() {
             )
         )
 
-        val newLines = sourceLines.map { it.copy(id = 0, fileId = newFileId) }
+        val newLines = sourceLines.map { it.copy(id = 0, fileId = newFileId, cellKey = newCellKey()) }
         internalInsertLines(newLines)
 
         return newFileId

@@ -67,8 +67,8 @@ jobs:
       - name: Record generated Room schema
         if: always()
         run: |
-          if [ -f app/schemas/com.vishaltelangre.nerdcalci.data.local.AppDatabase/12.json ]; then
-            cat app/schemas/com.vishaltelangre.nerdcalci.data.local.AppDatabase/12.json
+          if [ -f app/schemas/com.vishaltelangre.nerdcalci.data.local.AppDatabase/13.json ]; then
+            cat app/schemas/com.vishaltelangre.nerdcalci.data.local.AppDatabase/13.json
           fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()

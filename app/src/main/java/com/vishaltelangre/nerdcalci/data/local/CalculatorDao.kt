@@ -4,6 +4,7 @@ import androidx.room.*
 import com.vishaltelangre.nerdcalci.core.Constants
 import com.vishaltelangre.nerdcalci.data.local.entities.FileEntity
 import com.vishaltelangre.nerdcalci.data.local.entities.LineEntity
+import com.vishaltelangre.nerdcalci.data.local.entities.newCellKey
 import com.vishaltelangre.nerdcalci.utils.FilenameUtils
 import kotlinx.coroutines.flow.Flow
 
@@ -126,10 +127,10 @@ abstract class CalculatorDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun insertFile(file: FileEntity): Long
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     protected abstract suspend fun internalInsertLines(lines: List<LineEntity>)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     protected abstract suspend fun internalInsertLine(line: LineEntity): Long
 
     @Update
@@ -246,7 +247,7 @@ abstract class CalculatorDao {
         )
         val newFileId = insertFile(newFile)
         val originalLines = getLinesForFileSync(fileId)
-        val newLines = originalLines.map { it.copy(id = 0L, fileId = newFileId) }
+        val newLines = originalLines.map { it.copy(id = 0L, fileId = newFileId, cellKey = newCellKey()) }
         internalInsertLines(newLines)
         return newFileId
     }
@@ -330,7 +331,7 @@ abstract class CalculatorDao {
             )
         )
 
-        val newLines = sourceLines.map { it.copy(id = 0, fileId = newFileId) }
+        val newLines = sourceLines.map { it.copy(id = 0, fileId = newFileId, cellKey = newCellKey()) }
         internalInsertLines(newLines)
 
         return newFileId
@@ -346,16 +347,25 @@ abstract class CalculatorDao {
 
     /**
      * Atomically replaces all lines in a file with the given list of lines.
-     * Ensures all lines are correctly attributed to the file and IDs are reset for insertion.
+     * Reuses surviving local rows and preserves portable cell identities.
      */
     @Transaction
     open suspend fun restoreLines(fileId: Long, lines: List<LineEntity>, updateTimestamp: Boolean = true) {
-        internalDeleteLinesForFile(fileId)
-        val toInsert = lines.mapIndexed { index, line ->
-            line.copy(id = 0, fileId = fileId, sortOrder = index)
+        // Preserve row IDs for cells that still exist, as well as portable identities
+        // for deleted cells reintroduced by undo/redo. Never replace another notebook's row.
+        val current = getLinesForFileSync(fileId)
+        require(lines.map { it.cellKey }.toSet().size == lines.size) { "Duplicate cell identity" }
+        val wanted = lines.map { it.cellKey }.toSet()
+        current.filter { it.cellKey !in wanted }.forEach { internalDeleteLine(it) }
+        val byKey = current.associateBy { it.cellKey }
+        val normalized = lines.mapIndexed { index, line ->
+            line.copy(id = byKey[line.cellKey]?.id ?: 0, fileId = fileId, sortOrder = index)
         }
-        if (toInsert.isNotEmpty()) {
-            internalInsertLines(toInsert)
+        if (normalized.isNotEmpty()) {
+            val existing = normalized.filter { it.id != 0L }
+            val inserted = normalized.filter { it.id == 0L }
+            if (existing.isNotEmpty()) internalUpdateLines(existing)
+            if (inserted.isNotEmpty()) internalInsertLines(inserted)
         } else {
             // Ensure at least one empty line if the list was empty
             internalInsertLine(LineEntity(fileId = fileId, sortOrder = 0, expression = "", result = ""))
