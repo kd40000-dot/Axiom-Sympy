@@ -209,14 +209,24 @@ class EntitiesTest {
     @Test
     fun `LineEntity equality based on all fields`() {
         val line1 = LineEntity(id = 1L, fileId = 1L, sortOrder = 0, expression = "test", result = "result")
-        val line2 = LineEntity(id = 1L, fileId = 1L, sortOrder = 0, expression = "test", result = "result")
+        val line2 = LineEntity(id = 1L, fileId = 1L, sortOrder = 0, expression = "test", result = "result", cellKey = line1.cellKey)
         assertEquals(line1, line2)
+        assertEquals(line1.hashCode(), line2.hashCode())
+    }
+
+    @Test
+    fun `independent cells have distinct identities despite identical content`() {
+        val line1 = LineEntity(fileId = 1L, sortOrder = 0, expression = "test")
+        val line2 = LineEntity(fileId = 1L, sortOrder = 0, expression = "test")
+        assertNotEquals(line1.cellKey, line2.cellKey)
+        assertNotEquals(line1, line2)
+        assertEquals(line1.cellKey, line1.copy(expression = "edited", sortOrder = 1).cellKey)
     }
 
     @Test
     fun `LineEntity inequality when fields differ`() {
         val line1 = LineEntity(id = 1L, fileId = 1L, sortOrder = 0, expression = "test1", result = "")
-        val line2 = LineEntity(id = 1L, fileId = 1L, sortOrder = 0, expression = "test2", result = "")
+        val line2 = line1.copy(expression = "test2")
         assertNotEquals(line1, line2)
     }
 
