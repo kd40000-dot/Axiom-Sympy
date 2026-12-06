@@ -203,6 +203,7 @@ class CalculatorViewModel(
             calculationMutex.withLock {
                 val file = dao.getFileById(fileId) ?: return@withLock
                 if (file.isGlobal || file.isLocked || isSymbolic(file) == enabled) return@withLock
+                lastSymbolicEdit = null
                 symbolicSessions.discard(file.syncId)
                 val lines = dao.getLinesForFileSync(fileId)
                 val cleared = lines.map { it.copy(result = "", resultLatex = null, resultDiagnostics = null) }
@@ -242,6 +243,7 @@ class CalculatorViewModel(
                 calculationMutex.withLock {
                     val file = dao.getFileById(fileId) ?: return@withLock
                     if (!isSymbolic(file) || file.isLocked) return@withLock
+                    lastSymbolicEdit = null
                     val lines = dao.getLinesForFileSync(fileId)
                     val appContext = context.applicationContext
                     val notebook = symbolicSessions.get(file.syncId) {
@@ -868,6 +870,10 @@ class CalculatorViewModel(
     private val undoStacks = mutableMapOf<Long, MutableList<FileSnapshot>>()
     private val redoStacks = mutableMapOf<Long, MutableList<FileSnapshot>>()
     private val maxHistorySize = Constants.MAX_HISTORY_SIZE
+    // A contiguous edit session is one history operation. The last saved row
+    // also detects an intervening result update, even if it came from elsewhere.
+    // Access only under calculationMutex.
+    private var lastSymbolicEdit: LineEntity? = null
 
     private val _canUndo = MutableStateFlow<Map<Long, Boolean>>(emptyMap())
     val canUndo: StateFlow<Map<Long, Boolean>> = _canUndo
@@ -951,6 +957,7 @@ class CalculatorViewModel(
     }
 
     private suspend fun saveStateForUndo(fileId: Long) {
+        lastSymbolicEdit = null
         val currentLines = dao.getLinesForFileSync(fileId)
         val snapshot = FileSnapshot(currentLines.map { it.copy() })
         val undoStack = undoStacks.getOrPut(fileId) { mutableListOf() }
@@ -980,6 +987,7 @@ class CalculatorViewModel(
         viewModelScope.launch(ioDispatcher) {
             calculationMutex.withLock {
                 if (isFileLocked(fileId)) return@withLock
+                lastSymbolicEdit = null
                 val undoStack = undoStacks[fileId] ?: return@withLock
                 if (undoStack.isEmpty()) return@withLock
 
@@ -1002,6 +1010,7 @@ class CalculatorViewModel(
         viewModelScope.launch(ioDispatcher) {
             calculationMutex.withLock {
                 if (isFileLocked(fileId)) return@withLock
+                lastSymbolicEdit = null
                 val redoStack = redoStacks[fileId] ?: return@withLock
                 if (redoStack.isEmpty()) return@withLock
 
@@ -1042,6 +1051,7 @@ class CalculatorViewModel(
         viewModelScope.launch(ioDispatcher) {
             calculationMutex.withLock {
                 if (isFileLocked(fileId)) return@withLock
+                lastSymbolicEdit = null
                 undoStacks[fileId]?.clear()
                 redoStacks[fileId]?.clear()
                 updateUndoRedoState(fileId)
@@ -1093,12 +1103,14 @@ class CalculatorViewModel(
                 val current = dao.getLineById(updatedLine.id) ?: return@withLock
                 if (current.fileId != updatedLine.fileId || current.cellKey != updatedLine.cellKey) return@withLock
                 if (current.expression != updatedLine.expression) {
-                    // A symbolic text edit is a document operation in its own right.
-                    // Record the preceding input and historical output before clearing it.
-                    saveStateForUndo(current.fileId)
-                    dao.updateLine(current.copy(expression = updatedLine.expression,
+                    // Consecutive changes to the same cell form one edit operation.
+                    // Keep the original snapshot, not intermediate deletion/IME states.
+                    if (lastSymbolicEdit != current) saveStateForUndo(current.fileId)
+                    val edited = current.copy(expression = updatedLine.expression,
                         version = maxOf(current.version + 1, updatedLine.version),
-                        result = "", resultLatex = null, resultDiagnostics = null))
+                        result = "", resultLatex = null, resultDiagnostics = null)
+                    dao.updateLine(edited)
+                    lastSymbolicEdit = edited
                 }
                 return@withLock
             }
@@ -1518,6 +1530,7 @@ class CalculatorViewModel(
 
         dao.deleteFile(file)
         symbolicSessions.discard(file.syncId)
+        lastSymbolicEdit = null
         undoStacks.remove(fileId)
         redoStacks.remove(fileId)
         updateUndoRedoState(fileId)
@@ -1727,6 +1740,7 @@ class CalculatorViewModel(
                 } finally {
                     // Restored cells are historical snapshots, never a restored live kernel.
                     symbolicSessions.clear()
+                    lastSymbolicEdit = null
                     undoStacks.clear()
                     redoStacks.clear()
                     _canUndo.value = emptyMap()

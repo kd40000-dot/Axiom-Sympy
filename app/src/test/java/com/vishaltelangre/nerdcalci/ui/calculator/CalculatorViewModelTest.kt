@@ -385,4 +385,48 @@ class CalculatorViewModelTest {
         testScheduler.advanceUntilIdle()
         assertEquals("x^3", fakeDao.getLinesForFileSync(file.id).single().expression)
     }
+
+    @Test
+    fun `replacement typing is one undo operation and redo restores evaluated result`() = runTest {
+        val file = FileEntity(id = 10L, name = "Symbolic", isSymbolic = true)
+        fakeDao.insertFile(file)
+        val original = LineEntity(id = 101L, fileId = file.id, sortOrder = 0,
+            expression = "1+2", result = "3", resultLatex = "3")
+        fakeDao.insertLine(original)
+        viewModel.updateLineInternal(original.copy(expression = "1+"))
+        val intermediate = fakeDao.getLineById(original.id)!!
+        assertEquals("", intermediate.result)
+        viewModel.updateLineInternal(intermediate.copy(expression = "1+3"))
+        val evaluated = fakeDao.getLineById(original.id)!!.let {
+            it.copy(result = "4", resultLatex = "4", version = it.version + 1)
+        }
+        // Simulate the output commit that happens on Run.
+        fakeDao.updateLines(file.id, listOf(evaluated), updateTimestamp = false)
+        viewModel.undo(file.id)
+        testScheduler.advanceUntilIdle()
+        assertEquals(original, fakeDao.getLinesForFileSync(file.id).single())
+        assertFalse(viewModel.canUndo.value[file.id] == true)
+        viewModel.redo(file.id)
+        testScheduler.advanceUntilIdle()
+        assertEquals(evaluated, fakeDao.getLinesForFileSync(file.id).single())
+    }
+
+    @Test
+    fun `changing cells ends the previous edit group`() = runTest {
+        val file = FileEntity(id = 10L, name = "Symbolic", isSymbolic = true)
+        fakeDao.insertFile(file)
+        val a = LineEntity(id = 101L, fileId = file.id, sortOrder = 0, expression = "a")
+        val b = LineEntity(id = 102L, fileId = file.id, sortOrder = 1, expression = "b")
+        fakeDao.insertLine(a)
+        fakeDao.insertLine(b)
+        viewModel.updateLineInternal(a.copy(expression = "a1"))
+        viewModel.updateLineInternal(b.copy(expression = "b1"))
+        viewModel.updateLineInternal(fakeDao.getLineById(a.id)!!.copy(expression = "a2"))
+        viewModel.undo(file.id)
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("a1", "b1"), fakeDao.getLinesForFileSync(file.id).map { it.expression })
+        viewModel.undo(file.id)
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("a1", "b"), fakeDao.getLinesForFileSync(file.id).map { it.expression })
+    }
 }
