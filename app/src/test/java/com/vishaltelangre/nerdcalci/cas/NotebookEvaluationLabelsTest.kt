@@ -49,4 +49,25 @@ class NotebookEvaluationLabelsTest {
             mapOf(a.cellKey to KernelEvaluationLabel(2, true)), 1, false)
         assertEquals(setOf(a.cellKey), reused.keys)
     }
+
+    @Test fun historyRestoresOnlyExactEvaluatedRevisionsAndNeverReusedSlots() {
+        val archive = NotebookEvaluationLabels.recordHistory(emptyList(), rows,
+            mapOf(a.cellKey to KernelEvaluationLabel(1, true), b.cellKey to KernelEvaluationLabel(2, true)))
+        val edited = a.copy(expression = "a=4", result = "", version = 1)
+        val before = listOf(edited, b)
+        val visible = initial - a.cellKey
+        val restored = NotebookEvaluationLabels.restoreHistory(visible, archive, before, rows)
+        assertEquals(1L, restored[a.cellKey]!!.kernel.number)
+        assertEquals(2L, restored[b.cellKey]!!.kernel.number)
+        val reused = NotebookEvaluationLabels.recordHistory(archive, before,
+            mapOf(edited.cellKey to KernelEvaluationLabel(1, false)))
+        assertFalse(NotebookEvaluationLabels.restoreHistory(visible, reused, before, rows).containsKey(a.cellKey))
+        assertFalse(NotebookEvaluationLabels.restoreHistory(visible, emptyList(), before, rows).containsKey(a.cellKey))
+    }
+
+    @Test fun historyDoesNotInventLabelsForUnchangedUnlabelledRows() {
+        val archive = NotebookEvaluationLabels.recordHistory(emptyList(), rows,
+            mapOf(a.cellKey to KernelEvaluationLabel(1, true)))
+        assertTrue(NotebookEvaluationLabels.restoreHistory(emptyMap(), archive, rows, rows).isEmpty())
+    }
 }

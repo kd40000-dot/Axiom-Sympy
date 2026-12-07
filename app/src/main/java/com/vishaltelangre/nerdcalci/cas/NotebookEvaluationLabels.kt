@@ -33,6 +33,37 @@ object NotebookEvaluationLabels {
             previous[line.cellKey]?.takeIf { it.matches(line) }?.let { line.cellKey to it }
         }.toMap()
 
+    // Record actual evaluations, not inferred output. Reused history slots supersede
+    // previous owners even when their cells are no longer in the document.
+    fun recordHistory(
+        previous: List<CellEvaluationLabel>, lines: List<LineEntity>,
+        evaluated: Map<String, KernelEvaluationLabel>
+    ): List<CellEvaluationLabel> {
+        val next = previous.toMutableList()
+        val byKey = lines.associateBy { it.cellKey }
+        for ((key, label) in evaluated) {
+            val row = byKey[key] ?: continue
+            next.removeAll { it.kernel.number == label.number || it.matches(row) }
+            next.add(CellEvaluationLabel(label, row))
+        }
+        return next.takeLast(256)
+    }
+
+    fun restoreHistory(
+        current: Map<String, CellEvaluationLabel>, archive: List<CellEvaluationLabel>,
+        before: List<LineEntity>, after: List<LineEntity>
+    ): Map<String, CellEvaluationLabel> {
+        val retained = retainMatching(retainMatching(current, before), after).toMutableMap()
+        val beforeByKey = before.associateBy { it.cellKey }
+        for (row in after) {
+            val old = beforeByKey[row.cellKey]
+            if (old != null && old.copy(id = row.id, sortOrder = row.sortOrder) == row) continue
+            val label = archive.lastOrNull { it.matches(row) } ?: continue
+            if (retained.values.none { it.kernel.number == label.kernel.number }) retained[row.cellKey] = label
+        }
+        return retained
+    }
+
     fun afterRun(
         previous: Map<String, CellEvaluationLabel>,
         lines: List<LineEntity>,

@@ -591,6 +591,9 @@ fun CalculatorScreen(
     val cellEvaluationLabels = currentFile?.syncId?.let { evaluationLabels[it] }.orEmpty()
     val isSymbolic = currentFile?.let { !it.isGlobal && it.syncId in symbolicKeys } == true
     val isRunning = runningSymbolic == fileId
+    var historyPending by remember(fileId) { mutableStateOf(false) }
+    var historyRevision by remember(fileId) { mutableStateOf(0L) }
+    var pendingHistoryRestore by remember(fileId) { mutableStateOf<Pair<NotebookHistoryRestore, Boolean>?>(null) }
     val isLocked = currentFile?.isLocked ?: false
     val fileName = when {
         isScratchpad -> Constants.SCRATCHPAD_DISPLAY_NAME
@@ -711,6 +714,72 @@ fun CalculatorScreen(
     // Check if keyboard is visible
     val isKeyboardVisible = imeInsets.getBottom(density) > 0
 
+    // A committed history transition explicitly synchronizes the focused text field.
+    // Wait for Room's matching snapshot before publishing the revision.
+    LaunchedEffect(lines, pendingHistoryRestore) {
+        val (restored, keyboardWasVisible) = pendingHistoryRestore ?: return@LaunchedEffect
+        if (lines != restored.after) return@LaunchedEffect
+        historyRevision++
+        val target = restored.target(currentlyFocusedLineId ?: lastFocusedSymbolicCellId)
+        if (target != null) {
+            lastFocusedSymbolicCellId = target.id
+            if (target.id != currentlyFocusedLineId) {
+                val index = lines.indexOfFirst { it.id == target.id }
+                if (index >= 0 && listState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
+                    listState.scrollToItem(index)
+                }
+                if (keyboardWasVisible) {
+                    focusLineId = target.id
+                    focusCursorPosition = target.expression.length
+                } else {
+                    // A hidden keyboard stays hidden; selection is independent of IME focus.
+                    focusManager.clearFocus()
+                }
+            }
+        }
+        pendingHistoryRestore = null
+        historyPending = false
+    }
+
+    // Do not leave input disabled if a concurrent document change supersedes
+    // the expected Room emission. The exceptional recovery deliberately blurs
+    // rather than allowing a stale focused buffer to overwrite restored content.
+    LaunchedEffect(pendingHistoryRestore) {
+        if (pendingHistoryRestore == null) return@LaunchedEffect
+        delay(3000)
+        if (pendingHistoryRestore != null) {
+            focusManager.clearFocus(force = true)
+            historyRevision++
+            pendingHistoryRestore = null
+            historyPending = false
+        }
+    }
+
+    fun moveDocumentHistory(redo: Boolean) {
+        if (historyPending || isRunning) return
+        if (!isSymbolic) {
+            focusManager.clearFocus(force = true)
+            if (redo) viewModel.redo(fileId, effectiveRationalMode)
+            else viewModel.undo(fileId, effectiveRationalMode)
+            return
+        }
+        val keyboardWasVisible = isKeyboardVisible
+        historyPending = true
+        coroutineScope.launch {
+            try {
+                val restored = viewModel.moveHistory(fileId, effectiveRationalMode, redo)
+                if (restored == null) historyPending = false
+                else pendingHistoryRestore = restored to keyboardWasVisible
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                historyPending = false
+                throw e
+            } catch (e: Exception) {
+                historyPending = false
+                Toast.makeText(context, "Could not restore notebook history", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     // Theme-aware colors - respect app theme setting, not system
     val currentTheme by viewModel.currentTheme.collectAsState()
     val isDarkTheme = when (currentTheme) {
@@ -780,7 +849,15 @@ fun CalculatorScreen(
                                     }
                                 }
                                 if (isSymbolic) {
-                                    Text(if (isRunning) "Mathics · Running…" else "Mathics · Wolfram Language", style = MaterialTheme.typography.labelSmall)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text("Mathics", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                        Spacer(Modifier.width(6.dp))
+                                        Box(Modifier.size(10.dp), contentAlignment = Alignment.Center) {
+                                            if (isRunning) androidx.compose.material3.CircularProgressIndicator(
+                                                modifier = Modifier.size(10.dp), strokeWidth = 1.5.dp
+                                            )
+                                        }
+                                    }
                                 }
                                 if (isScratchpad) {
                                     Text(
@@ -856,38 +933,34 @@ fun CalculatorScreen(
                                     onClick = {
                                         activeSymbolicCellId?.let { viewModel.runSymbolicNotebook(context, fileId, cellId = it) }
                                     },
-                                    enabled = !isLocked && runningSymbolic == null &&
+                                    enabled = !isLocked && runningSymbolic == null && !historyPending &&
                                         activeSymbolicCell?.expression?.isNotBlank() == true
                                 ) { Text("Run") }
                             }
                             if (!isLocked) {
                                 IconButton(
                                     onClick = {
-                                        // The focused editor deliberately ignores database echoes.
-                                        // Leave editing before applying a document history operation.
-                                        focusManager.clearFocus(force = true)
-                                        viewModel.undo(fileId, effectiveRationalMode)
+                                        moveDocumentHistory(redo = false)
                                     },
-                                    enabled = canUndo && !isRunning
+                                    enabled = canUndo && !isRunning && !historyPending
                                 ) {
                                     Icon(
                                         Icons.AutoMirrored.Filled.Undo,
                                         "Undo",
-                                        tint = if (canUndo && !isRunning) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                                        tint = if (canUndo && !isRunning && !historyPending) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
 
                                 IconButton(
                                     onClick = {
-                                        focusManager.clearFocus(force = true)
-                                        viewModel.redo(fileId, effectiveRationalMode)
+                                        moveDocumentHistory(redo = true)
                                     },
-                                    enabled = canRedo && !isRunning
+                                    enabled = canRedo && !isRunning && !historyPending
                                 ) {
                                     Icon(
                                         Icons.AutoMirrored.Filled.Redo,
                                         "Redo",
-                                        tint = if (canRedo && !isRunning) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                                        tint = if (canRedo && !isRunning && !historyPending) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -914,7 +987,7 @@ fun CalculatorScreen(
                                     val focusedId = activeSymbolicCellId
                                     DropdownMenuItem(
                                         text = { Text("Run current cell") },
-                                        enabled = !isLocked && runningSymbolic == null &&
+                                        enabled = !isLocked && runningSymbolic == null && !historyPending &&
                                             lines.any { it.id == focusedId && it.expression.isNotBlank() },
                                         onClick = {
                                             showMenu = false
@@ -923,7 +996,7 @@ fun CalculatorScreen(
                                     )
                                     DropdownMenuItem(
                                         text = { Text("Run all (keep kernel)") },
-                                        enabled = !isLocked && runningSymbolic == null,
+                                        enabled = !isLocked && runningSymbolic == null && !historyPending,
                                         onClick = {
                                             showMenu = false
                                             viewModel.runSymbolicNotebook(context, fileId, forceAll = true)
@@ -931,7 +1004,7 @@ fun CalculatorScreen(
                                     )
                                     DropdownMenuItem(
                                         text = { Text("Run from start (reset kernel)") },
-                                        enabled = !isLocked && runningSymbolic == null,
+                                        enabled = !isLocked && runningSymbolic == null && !historyPending,
                                         onClick = {
                                             showMenu = false
                                             viewModel.runSymbolicNotebook(context, fileId, forceRestart = true)
@@ -1260,7 +1333,7 @@ fun CalculatorScreen(
                             if (isSymbolic) {
                                 WolframEditor.shortcuts.forEach { shortcut ->
                                     SymbolicShortcutButton(shortcut) { token ->
-                                        currentlyFocusedLineId?.takeUnless { isRunning }?.let { lineId ->
+                                        currentlyFocusedLineId?.takeUnless { isRunning || historyPending }?.let { lineId ->
                                             insertTextRequest = Pair(lineId, token)
                                         }
                                     }
@@ -1292,7 +1365,7 @@ fun CalculatorScreen(
                             val numbers = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
                             numbers.forEach { number ->
                                 ShortcutButton(text = number) {
-                                    currentlyFocusedLineId?.takeUnless { isRunning }?.let { lineId ->
+                                    currentlyFocusedLineId?.takeUnless { isRunning || historyPending }?.let { lineId ->
                                         insertTextRequest = Pair(lineId, number)
                                     }
                                 }
@@ -1324,7 +1397,12 @@ fun CalculatorScreen(
             val evaluationDigits = cellEvaluationLabels.values.maxOfOrNull {
                 it.kernel.number.toString().length
             } ?: 1
-            val numberWidth = digitWidth * (if (isSymbolic) evaluationDigits + 2 else maxLineDigits)
+            // Reserve three digits and grow only for unusually large evaluation numbers.
+            var reservedEvaluationDigits by remember(fileId) { mutableStateOf(3) }
+            LaunchedEffect(evaluationDigits) {
+                reservedEvaluationDigits = maxOf(reservedEvaluationDigits, evaluationDigits)
+            }
+            val numberWidth = digitWidth * (if (isSymbolic) maxOf(reservedEvaluationDigits, evaluationDigits) + 2 else maxLineDigits)
             val gutterOffset = 16.dp + numberWidth // 8dp start + 8dp end padding
 
             // Full-height vertical dividers as background
@@ -1431,7 +1509,8 @@ fun CalculatorScreen(
                         showLineNumbers = effectiveShowLineNumbers || isSymbolic,
                         showSuggestions = effectiveShowSuggestions && !isSymbolic,
                         isLocked = isLocked,
-                        isEvaluating = isRunning,
+                        isEvaluating = isRunning || historyPending,
+                        historyRevision = historyRevision,
                         isSymbolic = isSymbolic,
                         isActiveSymbolicCell = isSymbolic && line.id == activeSymbolicCellId,
                         evaluationLabel = cellEvaluationLabels[line.cellKey]?.takeIf { it.matches(line) }?.kernel,
@@ -1787,6 +1866,7 @@ private fun LineRow(
     showSuggestions: Boolean,
     isLocked: Boolean,
     isEvaluating: Boolean,
+    historyRevision: Long,
     showPrecisionEllipsis: Boolean,
     precision: Int,
     regionCode: String,
@@ -2189,17 +2269,22 @@ private fun LineRow(
     }
 
     // Sync with database updates
-    LaunchedEffect(line.expression, line.version, lineNumber, isFocused) {
-        // Hard bail: never overwrite local state while the user is typing.
-        if (isFocused) return@LaunchedEffect
+    var seenHistoryRevision by remember(line.id) { mutableStateOf(historyRevision) }
+    LaunchedEffect(line.expression, line.version, lineNumber, isFocused, historyRevision) {
+        val explicitHistoryRestore = seenHistoryRevision != historyRevision
+        seenHistoryRevision = historyRevision
+        // Ordinary database echoes must not overwrite live input. A committed
+        // Undo/Redo is an explicit exception and keeps the existing cursor clamped.
+        if (isFocused && !explicitHistoryRestore) return@LaunchedEffect
 
-        if (textFieldValue.text != displayText) {
+        if (textFieldValue.text != displayText || explicitHistoryRestore) {
             val minSelect = if (lineNumber > 1) 1 else 0
             val clampedStart = textFieldValue.selection.start.coerceIn(minSelect, displayText.length)
             val clampedEnd = textFieldValue.selection.end.coerceIn(minSelect, displayText.length)
             textFieldValue = textFieldValue.copy(
                 text = displayText,
-                selection = TextRange(clampedStart, clampedEnd)
+                selection = TextRange(clampedStart, clampedEnd),
+                composition = null
             )
             // Sync our local tracking with the actual DB state
             lastSentExpression = line.expression
@@ -2299,7 +2384,7 @@ private fun LineRow(
                     text = if (isSymbolic) evaluationLabel?.let { "[${it.number}]" } ?: " " else lineNumber.toString(),
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontFamily = FiraCodeFamily,
-                        color = if (isActiveSymbolicCell) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                        color = if (isActiveSymbolicCell) MaterialTheme.colorScheme.primary else if (isSymbolic) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                         fontSize = 12.sp
                     ),
                     textAlign = TextAlign.End,

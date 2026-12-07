@@ -189,6 +189,8 @@ class CalculatorViewModel(
     val symbolicNotebookKeys: Flow<Set<String>> = dao.observeSymbolicNotebookKeys().map { it.toSet() }
     private val symbolicSessions = com.vishaltelangre.nerdcalci.cas.SymbolicNotebookSessions()
     // Real evaluation numbers are ephemeral and tied to the live notebook session.
+    // Bounded provenance for exact previously evaluated revisions, scoped to a retained live session.
+    private val historicalEvaluationLabels = mutableMapOf<String, List<com.vishaltelangre.nerdcalci.cas.CellEvaluationLabel>>()
     private val _evaluationLabels = MutableStateFlow<Map<String, Map<String, com.vishaltelangre.nerdcalci.cas.CellEvaluationLabel>>>(emptyMap())
     val evaluationLabels = _evaluationLabels.asStateFlow()
     private val _runningSymbolicFile = MutableStateFlow<Long?>(null)
@@ -208,6 +210,7 @@ class CalculatorViewModel(
                 if (file.isGlobal || file.isLocked || isSymbolic(file) == enabled) return@withLock
                 lastSymbolicEdit = null
                 symbolicSessions.discard(file.syncId)
+                historicalEvaluationLabels.remove(file.syncId)
                 _evaluationLabels.value = _evaluationLabels.value - file.syncId
                 val lines = dao.getLinesForFileSync(fileId)
                 val cleared = lines.map { it.copy(result = "", resultLatex = null, resultDiagnostics = null) }
@@ -255,13 +258,17 @@ class CalculatorViewModel(
                         val kernel = com.vishaltelangre.nerdcalci.cas.MathicsKernel(appContext)
                         kernel::evaluate
                     }
-                    _evaluationLabels.value = _evaluationLabels.value
-                        .filterKeys { it in symbolicSessions.retainedKeys() }
+                    val retainedKeys = symbolicSessions.retainedKeys()
+                    historicalEvaluationLabels.keys.retainAll(retainedKeys)
+                    _evaluationLabels.value = _evaluationLabels.value.filterKeys { it in retainedKeys }
                     if (cellId != null && lines.none { it.id == cellId && it.expression.isNotBlank() }) return@withLock
                     val previousLabels = _evaluationLabels.value[file.syncId].orEmpty()
                     // Ordinary evaluation keeps the previously committed labels visible.
                     // Clearing the map here would temporarily collapse the notebook gutter.
-                    if (forceRestart) _evaluationLabels.value = _evaluationLabels.value - file.syncId
+                    if (forceRestart) {
+                        historicalEvaluationLabels.remove(file.syncId)
+                        _evaluationLabels.value = _evaluationLabels.value - file.syncId
+                    }
                     try {
                         val results = notebook.run(lines, forceRestart, forceAll, cellId)
                         val committed = results.zip(lines).map { (result, old) ->
@@ -273,8 +280,12 @@ class CalculatorViewModel(
                         _evaluationLabels.value = _evaluationLabels.value + (file.syncId to
                             com.vishaltelangre.nerdcalci.cas.NotebookEvaluationLabels.afterRun(
                                 previousLabels, committed, notebook.lastEvaluations, cellId, forceRestart))
+                        historicalEvaluationLabels[file.syncId] =
+                            com.vishaltelangre.nerdcalci.cas.NotebookEvaluationLabels.recordHistory(
+                                historicalEvaluationLabels[file.syncId].orEmpty(), committed, notebook.lastEvaluations)
                     } catch (failure: Throwable) {
                         // Never leave labels attached to an incomplete evaluation or commit.
+                        historicalEvaluationLabels.remove(file.syncId)
                         _evaluationLabels.value = _evaluationLabels.value - file.syncId
                         throw failure
                     }
@@ -1006,63 +1017,44 @@ class CalculatorViewModel(
     }
 
     fun undo(fileId: Long, rationalMode: Boolean? = null) {
-        viewModelScope.launch(ioDispatcher) {
-            calculationMutex.withLock {
-                if (isFileLocked(fileId)) return@withLock
-                lastSymbolicEdit = null
-                val undoStack = undoStacks[fileId] ?: return@withLock
-                if (undoStack.isEmpty()) return@withLock
-
-                // Save current state to redo stack
-                val currentLines = dao.getLinesForFileSync(fileId)
-                val currentSnapshot = FileSnapshot(currentLines.map { it.copy() })
-                val redoStack = redoStacks.getOrPut(fileId) { mutableListOf() }
-                redoStack.add(currentSnapshot)
-
-                // Restore previous state
-                val previousSnapshot = undoStack.removeAt(undoStack.size - 1)
-                restoreSnapshot(fileId, previousSnapshot, rationalMode)
-
-                updateUndoRedoState(fileId)
-            }
-        }
+        viewModelScope.launch(ioDispatcher) { moveHistory(fileId, rationalMode, redo = false) }
     }
 
     fun redo(fileId: Long, rationalMode: Boolean? = null) {
-        viewModelScope.launch(ioDispatcher) {
-            calculationMutex.withLock {
-                if (isFileLocked(fileId)) return@withLock
-                lastSymbolicEdit = null
-                val redoStack = redoStacks[fileId] ?: return@withLock
-                if (redoStack.isEmpty()) return@withLock
-
-                // Save current state to undo stack
-                val currentLines = dao.getLinesForFileSync(fileId)
-                val currentSnapshot = FileSnapshot(currentLines.map { it.copy() })
-                val undoStack = undoStacks.getOrPut(fileId) { mutableListOf() }
-                undoStack.add(currentSnapshot)
-
-                // Restore redo state
-                val redoSnapshot = redoStack.removeAt(redoStack.size - 1)
-                restoreSnapshot(fileId, redoSnapshot, rationalMode)
-
-                updateUndoRedoState(fileId)
-            }
-        }
+        viewModelScope.launch(ioDispatcher) { moveHistory(fileId, rationalMode, redo = true) }
     }
 
+    // The notebook editor awaits this committed transition rather than
+    // clearing focus to force a database echo into the text field.
+    suspend fun moveHistory(fileId: Long, rationalMode: Boolean? = null, redo: Boolean): NotebookHistoryRestore? =
+        withContext(ioDispatcher) {
+            calculationMutex.withLock {
+                if (isFileLocked(fileId)) return@withLock null
+                val source = (if (redo) redoStacks else undoStacks)[fileId] ?: return@withLock null
+                if (source.isEmpty()) return@withLock null
+                lastSymbolicEdit = null
+                val before = dao.getLinesForFileSync(fileId)
+                val target = source.last()
+                restoreSnapshot(fileId, target, rationalMode)
+                source.removeAt(source.lastIndex)
+                val destination = (if (redo) undoStacks else redoStacks).getOrPut(fileId) { mutableListOf() }
+                destination.add(FileSnapshot(before.map { it.copy() }))
+                if (destination.size > maxHistorySize) destination.removeAt(0)
+                updateUndoRedoState(fileId)
+                NotebookHistoryRestore(before, dao.getLinesForFileSync(fileId))
+            }
+        }
+
     private suspend fun restoreSnapshot(fileId: Long, snapshot: FileSnapshot, rationalMode: Boolean? = null) {
-        // Keep only labels for unchanged cells across a document-history operation.
         val before = dao.getLinesForFileSync(fileId)
         dao.restoreLines(fileId, snapshot.lines)
         val file = dao.getFileById(fileId)
         if (isSymbolic(file)) {
             val key = file!!.syncId
-            val retained = com.vishaltelangre.nerdcalci.cas.NotebookEvaluationLabels.retainMatching(
-                _evaluationLabels.value[key].orEmpty(), before)
             _evaluationLabels.value = _evaluationLabels.value + (key to
-                com.vishaltelangre.nerdcalci.cas.NotebookEvaluationLabels.retainMatching(
-                    retained, dao.getLinesForFileSync(fileId)))
+                com.vishaltelangre.nerdcalci.cas.NotebookEvaluationLabels.restoreHistory(
+                    _evaluationLabels.value[key].orEmpty(), historicalEvaluationLabels[key].orEmpty(),
+                    before, dao.getLinesForFileSync(fileId)))
             return // Undo affects document, not kernel history.
         }
 
@@ -1568,6 +1560,7 @@ class CalculatorViewModel(
 
         dao.deleteFile(file)
         symbolicSessions.discard(file.syncId)
+        historicalEvaluationLabels.remove(file.syncId)
         _evaluationLabels.value = _evaluationLabels.value - file.syncId
         lastSymbolicEdit = null
         undoStacks.remove(fileId)
@@ -1779,6 +1772,7 @@ class CalculatorViewModel(
                 } finally {
                     // Restored cells are historical snapshots, never a restored live kernel.
                     symbolicSessions.clear()
+                    historicalEvaluationLabels.clear()
                     _evaluationLabels.value = emptyMap()
                     lastSymbolicEdit = null
                     undoStacks.clear()
